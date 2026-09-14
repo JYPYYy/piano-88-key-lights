@@ -1,0 +1,41 @@
+# Local deployment credentials must never enter source control.
+.env
+.env.*
+*.env
+
+# Local session state, unrelated work, and generated release artifacts.
+/.tmp/
+/.ai/
+/.zcode/
+/artifacts/
+/releases/
+/side-projects/
+
+# Credentials and local databases (public certificates remain trackable).
+*.key
+*.p12
+*.pfx
+PRIVATE_KEY*
+private_key*
+credentials*.json
+secrets*.json
+*.sqlite
+*.sqlite3
+*.db
+
+# Build output and dependency caches; keep sdkconfig.defaults* as source.
+**/build/
+**/build-*/
+**/managed_components/
+**/sdkconfig
+**/sdkconfig.old
+**/node_modules/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/.pytest_cache/
+*.pyc
+*.log
+*.bin
+*.elf
+*.map
