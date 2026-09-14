@@ -1,0 +1,63 @@
+# NOT DEPLOYED. Static candidate only; no users, paths or permissions verified.
+# Provision a dedicated non-login piano-backend user/group after approval.
+# /opt/piano-backend/server and its independent .venv must be root-owned,
+# non-writable by the service; install the reviewed locked dependencies there.
+# Provision /srv/piano-backend/artifacts read-only to the service, even if empty.
+# Required /etc/piano-backend/backend.env: root-owned 0600, no signing private key.
+# Only approved admin settings/public manifest key belong there; never model keys.
+# Missing EnvironmentFile fails startup. Deployment-only ExecStartPre rejects invalid
+# admin name/hash format and runtime config before uvicorn; default app is unchanged.
+# Hash format does not prove password strength/provenance. OTA readiness is separate.
+# Actual ownership, systemd runtime and deployment approval remain gates.
+# Fixed path/listen assignments below override EnvironmentFile values without a shell.
+# No Hermes integration, production installation, public admin or OTA approval implied.
+
+[Unit]
+Description=Piano device backend (UNDEPLOYED CANDIDATE)
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=piano-backend
+Group=piano-backend
+WorkingDirectory=/opt/piano-backend/server
+EnvironmentFile=/etc/piano-backend/backend.env
+ExecStartPre=/usr/bin/env --unset=PYTHONHOME --unset=PYTHONPATH PIANO_BASE_DIR=/opt/piano-backend/server PIANO_DB_PATH=/var/lib/piano-backend/data/piano.sqlite3 PIANO_ARTIFACT_DIR=/srv/piano-backend/artifacts PIANO_BIND_HOST=127.0.0.1 PIANO_BIND_PORT=9310 PIANO_ALLOWED_ORIGINS=http://127.0.0.1:9310,http://localhost:9310 PIANO_CF_ACCESS_TEAM_DOMAIN= PIANO_CF_ACCESS_AUD= /opt/piano-backend/server/.venv/bin/python -B -s -m app.startup_preflight
+ExecStart=/usr/bin/env --unset=PYTHONHOME --unset=PYTHONPATH PIANO_BASE_DIR=/opt/piano-backend/server PIANO_DB_PATH=/var/lib/piano-backend/data/piano.sqlite3 PIANO_ARTIFACT_DIR=/srv/piano-backend/artifacts PIANO_BIND_HOST=127.0.0.1 PIANO_BIND_PORT=9310 PIANO_ALLOWED_ORIGINS=http://127.0.0.1:9310,http://localhost:9310 PIANO_CF_ACCESS_TEAM_DOMAIN= PIANO_CF_ACCESS_AUD= /opt/piano-backend/server/.venv/bin/python -B -s -m uvicorn app.main:app --host 127.0.0.1 --port 9310 --workers 1 --no-proxy-headers --no-access-log
+StateDirectory=piano-backend/data
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadOnlyPaths=/opt/piano-backend /srv/piano-backend/artifacts
+ReadWritePaths=/var/lib/piano-backend/data
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=64
+LimitNOFILE=1024
+LimitCORE=0
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=piano-backend
+
+[Install]
+WantedBy=multi-user.target

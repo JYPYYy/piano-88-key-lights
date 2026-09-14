@@ -1,0 +1,7 @@
+# 阶段1 最小服务依赖。锁定版本，构建与部署都按本文件复现。
+# 目标运行环境：arm-free 上 opc 用户的独立 venv，Python 3.9.25，绝不装进系统或 Hermes 环境。
+fastapi==0.115.6
+uvicorn==0.32.1
+pydantic==2.10.4
+python-multipart==0.0.20
+cryptography==46.0.5

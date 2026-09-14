@@ -1,0 +1,83 @@
+# NOT DEPLOYED. Requires explicit deployment authorization and runtime verification.
+# Provision piano-readonly as a dedicated non-login trusted bridge UID/group,
+# distinct from piano-backend, Hermes and the future credential-holding tool host.
+# This bridge can read the whole SQLite file; it is NOT an untrusted model process.
+# Never add Hermes/tool-host to backend or readonly groups or give them DB ACLs.
+# Root-owned /opt/piano-backend/server and .venv must be non-writable by this UID.
+# Required root-owned 0600 /etc/piano-readonly/readonly.env contains ONLY
+# PIANO_READONLY_DEVICE_ID and PIANO_READONLY_TOKEN_SHA256 (not plaintext token).
+# Enabled flag and DB path are pinned below; no backend.env/admin credentials read.
+# env -i gives Python only the four readonly variables; systemd expands ${...}.
+# Missing env file fails startup; invalid scope/hash fails app import, sanitized.
+# No UID, env file, credentials, code/venv or filesystem ACLs have been provisioned.
+# Backend persistent DB: /var/lib/piano-backend/data/piano.sqlite3.
+# Backend currently creates private 0700 directories/0077 files: this unit alone
+# CANNOT read them. After separate authorization, grant only this trusted bridge
+# ancestor traversal, DB read and existing WAL/SHM read access using targeted ACLs.
+# Do not broaden backend groups or grant directory/main DB write permission.
+# WAL prerequisite: supported SQLite read-only WAL mode, backend-managed -wal and
+# -shm already present and readable with correct lifetime/ACLs across recreation.
+# Verify live commits/checkpoints/restarts under the real backend UID and sandbox.
+# This read-only mount deliberately refuses SQLite sidecar creation/repair: missing
+# sidecars or a SQLite build requiring writable SHM can cause fixed 503 responses.
+# Do NOT work around this with immutable=1, stale DB copies, journal mode changes,
+# main DB writes or loosening mounts. Stop for review if prerequisites cannot hold.
+# After= orders startup only, not WAL readiness. Never initialize/migrate this DB.
+# Separate trusted tool-host UID + bounded operation IPC + credential injection
+# into wrapper remains an unimplemented prerequisite; no same-UID shell isolation.
+# This unit does not install Hermes, expose public routes or provide wrapper keys.
+# ARM preflight 2026-09-09: gateway runs as root. Different bridge/tool-host UIDs
+# do NOT isolate secrets from a root model tool. Before connecting Hermes, require
+# a separately authorized non-root, non-sudo model execution boundary (or audited
+# equivalent sandbox); NoNewPrivileges=yes alone cannot remove existing root power.
+# Backend StateDirectoryMode=0700 may reset ancestor ACL masks on service startup.
+# A one-time ACL grant is not a restart/recreation-safe deployment solution. Verify
+# default ACL inheritance against SQLite's actual creation modes and systemd's
+# directory setup, or stop. No backend restart/unit change is authorized here.
+
+[Unit]
+Description=Piano readonly bridge (UNDEPLOYED CANDIDATE)
+After=network.target piano-backend.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=piano-readonly
+Group=piano-readonly
+WorkingDirectory=/opt/piano-backend/server
+EnvironmentFile=/etc/piano-readonly/readonly.env
+ExecStart=/usr/bin/env -i PIANO_READONLY_ENABLED=1 PIANO_READONLY_DB_PATH=/var/lib/piano-backend/data/piano.sqlite3 PIANO_READONLY_DEVICE_ID=${PIANO_READONLY_DEVICE_ID} PIANO_READONLY_TOKEN_SHA256=${PIANO_READONLY_TOKEN_SHA256} /opt/piano-backend/server/.venv/bin/python -B -s -m uvicorn app.readonly_api:app --host 127.0.0.1 --port 9311 --workers 1 --no-proxy-headers --no-access-log
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadOnlyPaths=/opt/piano-backend /var/lib/piano-backend/data
+InaccessiblePaths=-/etc/piano-backend -/srv/piano-backend/artifacts
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=25%
+TasksMax=32
+LimitNOFILE=128
+LimitCORE=0
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=piano-readonly
+
+[Install]
+WantedBy=multi-user.target

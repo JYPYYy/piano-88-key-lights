@@ -1,0 +1,14 @@
+# 分区表 — 依据 ESP32-S3 4MB Flash 推算，终址必须 <= 0x400000
+# 首次启动由 board-info 报告实际 Flash 容量；若实际不是 4MB，本表作废需重算。
+# bootloader 占 0x0..0x8000；分区表本身在 0x8000，占 0x1000。
+# app 分区必须 64KB(0x10000) 对齐。
+#
+# Name,     Type, SubType,  Offset,    Size,      Flags
+nvs,        data, nvs,      0x9000,    0x6000,
+otadata,    data, ota,      0xf000,    0x2000,
+phy_init,   data, phy,      0x11000,   0x1000,
+ota_0,      app,  ota_0,    0x20000,   0x190000,
+ota_1,      app,  ota_1,    0x1b0000,  0x190000,
+storage,    data, spiffs,   0x340000,  0xc0000,
+# 校验：0x340000 + 0xc0000 = 0x400000 = 4MiB，正好用满，不越界。
+# 单槽 0x190000 = 1600 KiB。带签名产物必须 < 1600KiB 且建议留 >=10% 余量（即 <= 1440 KiB）。

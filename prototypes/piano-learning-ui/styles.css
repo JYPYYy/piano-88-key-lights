@@ -1,0 +1,1228 @@
+/* 夜练 Piano Companion · F1 产品原型样式
+ *
+ * 手机优先。夜蓝/炭灰底、暖象牙字与白键、琥珀主动作、青色练习目标。
+ * 不用外部字体与 CDN，只用系统字体栈。
+ * 设计 token 取自 PRD 第 3 节，对比度由 ui-behavior.test.js 实际算过，不是凭感觉配色。
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* --- 设计 token（ui-behavior.test.js 会解析这几行做对比度断言） --- */
+  --bg: #111820;
+  --surface: #1b2633;
+  --ink: #eee5d3;
+  --amber: #d7a654;
+  --cyan: #66bfc4;
+  --muted: #afb7bf;
+
+  /* --- 由上面派生的辅助色 --- */
+  --surface-2: #223040;
+  --line: #2c3a4b;
+  --line-soft: #243141;
+  --ink-dim: #cdc4b4;
+  --amber-ink: #1a1208;
+  --danger: #e08a7a;
+  --ok: #8fcf9e;
+
+  --radius: 14px;
+  --radius-sm: 10px;
+  --tap: 44px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* 不要在 html/body 上加 overflow-x:hidden。
+ * 那会让 body 变成滚动容器，position:sticky 的顶栏跟着一起滚走，
+ * 模拟标识就不再常驻了（实测发现）。这里靠真实布局不溢出，而不是靠裁掉溢出。 */
+html,
+body {
+  max-width: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* 长标题、音名、note ID 一律强制断行，页面级不出现横向滚动 */
+h1, h2, h3, h4, p, span, div, li, dt, dd, label, button, summary {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+
+/* ─────────────────────────── 顶部 ─────────────────────────── */
+
+.appbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.appbar__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px 8px;
+}
+
+.appbar__title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.appbar__sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+}
+
+/* 模拟标识：所有屏幕都必须看得见，跟着 appbar 一起 sticky，不会被滚走 */
+.simbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink-dim);
+}
+
+.simbar__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--amber);
+  flex: 0 0 auto;
+}
+
+.simbar__text {
+  flex: 1 1 auto;
+}
+
+/* ─────────────────────────── 主体 ─────────────────────────── */
+
+main {
+  padding: 14px 14px 0;
+  max-width: 780px;
+  margin: 0 auto;
+  padding-bottom: calc(78px + env(safe-area-inset-bottom));
+  /* overflow-x: clip 只裁掉横向溢出，不会像 overflow-x: hidden 那样把 main 变成滚动容器，
+   * 也不影响 header 里的 sticky 模拟标识（它在 main 外面）。
+   * 需要它的原因：琴键容器被横向滚动过之后，在窄视口下会把
+   * documentElement.scrollWidth 顶大，导致整页可以左右拖动——实测复现过。 */
+  overflow-x: clip;
+}
+
+.screen[hidden] {
+  display: none !important;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+  margin: 0 0 12px;
+}
+
+.card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+
+.card__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.card__hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sect-title {
+  margin: 18px 0 10px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-transform: none;
+}
+
+.note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.note--first { margin-top: 0; }
+.note--warn { color: var(--amber); }
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+
+/* ─────────────────────────── 控件 ─────────────────────────── */
+
+button {
+  font: inherit;
+  font-size: 15px;
+  min-height: var(--tap);
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) { border-color: var(--muted); }
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn--primary {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: var(--amber-ink);
+  font-weight: 650;
+}
+
+.btn--ghost {
+  background: transparent;
+}
+
+/* 小按钮只是"字小一点"，触区仍然必须够 44px */
+.btn--sm {
+  min-height: var(--tap);
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.row--tight { gap: 8px; }
+
+textarea,
+input[type="text"],
+input[type="search"],
+select {
+  width: 100%;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 11px 12px;
+  min-height: var(--tap);
+}
+
+textarea {
+  resize: vertical;
+  min-height: 76px;
+  line-height: 1.5;
+}
+
+label.field {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  margin: 12px 0 6px;
+}
+
+label.field:first-child { margin-top: 0; }
+
+/* 分段控件：模式/手别/速度都用它，永远带文字，不靠颜色区分 */
+.seg {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.seg button {
+  min-height: var(--tap);
+  padding: 0 14px;
+  font-size: 13.5px;
+  border-radius: 999px;
+  color: var(--muted);
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--surface-2);
+  border-color: var(--cyan);
+  color: var(--cyan);
+  font-weight: 650;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chip--amber { color: var(--amber); border-color: #4a3a1e; }
+.chip--cyan { color: var(--cyan); border-color: #22454a; }
+.chip--muted { color: var(--muted); }
+.chip--warn { color: var(--danger); border-color: #4d2f2a; }
+.chip--ok { color: var(--ok); border-color: #2a4433; }
+
+/* ─────────────────────────── 列表项 ─────────────────────────── */
+
+.item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 13px 14px;
+  margin: 0 0 10px;
+  min-height: var(--tap);
+  color: inherit;
+  font: inherit;
+}
+
+.item__top {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.item__title {
+  font-size: 15px;
+  font-weight: 600;
+  flex: 1 1 auto;
+}
+
+.item__meta {
+  margin-top: 8px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.debug-pipeline { display: grid; gap: 10px; margin-top: 16px; }
+.debug-step { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.debug-step__num { font: 700 14px/1 monospace; color: var(--cyan); background: var(--surface-2); border-radius: 8px; padding: 8px; }
+.debug-step__title { font-weight: 700; }
+.debug-step__detail { margin: 4px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+.debug-step__state { white-space: nowrap; font-size: 13px; }
+.debug-step--blocked { opacity: .72; }
+.debug-step--ready { border-color: var(--amber); }
+.debug-step--simulated { border-color: var(--cyan); }
+.debug-test { margin-top: 16px; padding: 14px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface-2); min-width: 0; }
+.debug-test__head { display: flex; justify-content: space-between; gap: 10px; align-items: center; min-width: 0; }
+.debug-test__head strong { min-width: 0; overflow-wrap: anywhere; }
+.debug-test__list { display: grid; gap: 6px; margin: 10px 0 0; min-width: 0; }
+.debug-test__row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; min-width: 0; }
+.debug-test__row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.debug-test__row > :last-child { flex: 0 0 auto; text-align: right; }
+@media (max-width: 600px) {
+  .debug-step { grid-template-columns: auto 1fr; }
+  .debug-step__state { grid-column: 2; white-space: normal; }
+  .debug-test__head { align-items: flex-start; flex-wrap: wrap; }
+  .debug-test__row { align-items: flex-start; }
+  .debug-test__row > :last-child { max-width: 42%; white-space: normal; }
+}
+@media (max-width: 380px) {
+  .debug-test { padding: 12px; }
+  .debug-test__row { display: grid; grid-template-columns: 1fr; gap: 3px; }
+  .debug-test__row > :last-child { max-width: none; text-align: left; }
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: 6.2em 1fr;
+  gap: 7px 10px;
+  font-size: 13.5px;
+  margin: 0;
+}
+
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+
+.steps {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  counter-reset: step;
+}
+
+.steps li {
+  position: relative;
+  padding: 9px 0 9px 30px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13.5px;
+}
+
+.steps li:last-child { border-bottom: 0; }
+
+.steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 9px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.empty {
+  text-align: center;
+  color: var(--muted);
+  font-size: 13.5px;
+  padding: 20px 8px;
+}
+
+.empty strong {
+  display: block;
+  color: var(--ink);
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+
+details {
+  border-top: 1px solid var(--line-soft);
+  margin-top: 12px;
+  padding-top: 6px;
+}
+
+summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  color: var(--cyan);
+  min-height: var(--tap);
+  display: flex;
+  align-items: center;
+}
+
+/* ─────────────────────────── piano roll ─────────────────────────── */
+
+.roll {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #0d141b;
+  overflow: auto;          /* 卷帘自己滚，不把页面撑出横向滚动条 */
+  max-height: 300px;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.roll__canvas {
+  position: relative;
+  min-width: 100%;
+}
+
+.roll__row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 15px;
+  border-bottom: 1px solid #131c25;
+}
+
+.roll__row--black { background: #101922; }
+
+.roll__gutter {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  width: 46px;
+  height: 15px;
+  font-size: 10px;
+  line-height: 15px;
+  padding-left: 5px;
+  color: var(--muted);
+  background: #0d141b;
+  border-right: 1px solid var(--line);
+}
+
+.roll__bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #22303e;
+}
+
+.roll__bar--strong { background: #2f4152; }
+
+.roll__barlabel {
+  position: absolute;
+  top: 2px;
+  font-size: 10px;
+  color: var(--muted);
+  padding-left: 3px;
+}
+
+.roll__note {
+  position: absolute;
+  height: 11px;
+  margin-top: 2px;
+  border-radius: 3px;
+  background: var(--cyan);
+  border: 1px solid #8fd4d8;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.roll__note--left { background: var(--amber); border-color: #e7c489; }
+.roll__note--selected { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 4; }
+.roll__note--changed { background: #e0956d; border-color: #f0bda0; }
+
+.roll__sel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(102, 191, 196, 0.16);
+  border-left: 2px solid var(--cyan);
+  border-right: 2px solid var(--cyan);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.roll__playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--amber);
+  z-index: 5;
+  pointer-events: none;
+}
+
+/* ─────────────────────────── 88 键 ─────────────────────────── */
+
+/* 全 88 键缩略带：只做概览，不要求每键可点 */
+.mini {
+  position: relative;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0d141b;
+}
+
+.mini__w,
+.mini__b {
+  position: absolute;
+  top: 0;
+}
+
+.mini__w {
+  height: 100%;
+  background: #d9d0be;
+  border-right: 1px solid #0d141b;
+}
+
+.mini__b {
+  height: 62%;
+  background: #1a222c;
+  border: 1px solid #05090d;
+  z-index: 2;
+}
+
+.mini__w--on { background: var(--cyan); }
+.mini__b--on { background: var(--cyan); }
+.mini__w--target { background: var(--amber); }
+.mini__b--target { background: var(--amber); }
+
+.mini__view {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* 可弹的局部键盘：容器内横向滚动 */
+.kbd {
+  position: relative;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #0d141b;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
+.kbd__inner {
+  position: relative;
+  height: 148px;
+}
+
+.key {
+  position: absolute;
+  top: 0;
+  padding: 0;
+  border-radius: 0 0 5px 5px;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 5px;
+  font-size: 9.5px;
+  min-height: 0;
+}
+
+.key--w {
+  height: 148px;
+  background: var(--ink);
+  border: 1px solid #8d8578;
+  color: #4b443a;
+  z-index: 1;
+}
+
+.key--b {
+  height: 92px;
+  background: #171f28;
+  border: 1px solid #05090d;
+  color: var(--muted);
+  z-index: 2;
+}
+
+.key--target {
+  background: var(--amber);
+  border-color: #f0d09a;
+  color: var(--amber-ink);
+  font-weight: 700;
+}
+
+.key--down {
+  background: var(--cyan);
+  border-color: #a5e0e3;
+  color: #0b2225;
+  font-weight: 700;
+}
+
+.key--done {
+  background: var(--ok);
+  border-color: #b9e3c4;
+  color: #10281a;
+}
+
+.key--wrong {
+  background: var(--danger);
+  border-color: #f0b3a6;
+  color: #2a100a;
+}
+
+/* ─────────────────────────── 练习面板 ─────────────────────────── */
+
+.target {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.target__pill {
+  border: 1px solid var(--cyan);
+  color: var(--cyan);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.target__pill--done {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.target__pill--wait {
+  border-style: dashed;
+}
+
+.feedback {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 13.5px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+
+.feedback--ok { border-color: #2a4433; color: var(--ok); }
+.feedback--warn { border-color: #4d2f2a; color: var(--danger); }
+.feedback--info { border-color: #22454a; color: var(--cyan); }
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.stat {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+
+.stat__k {
+  font-size: 11px;
+  color: var(--muted);
+  display: block;
+}
+
+.stat__v {
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.timeline {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.timeline__fill {
+  height: 100%;
+  background: var(--cyan);
+  width: 0;
+}
+
+/* 前后对比 */
+.diff {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.diff__box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  background: var(--bg);
+}
+
+.diff__label {
+  font-size: 11px;
+  color: var(--muted);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.diff__val {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.diff__box--after .diff__val { color: var(--amber); }
+
+@media (min-width: 520px) {
+  .diff { grid-template-columns: 1fr 1fr; }
+}
+
+/* ─────────────────────────── 底部导航 ─────────────────────────── */
+
+.tabs {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.tabs button {
+  flex: 1 1 0;
+  min-height: 58px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 0 4px;
+}
+
+.tabs button[aria-current="page"] {
+  color: var(--amber);
+  font-weight: 650;
+  box-shadow: inset 0 2px 0 var(--amber);
+}
+
+.backbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+/* 横屏：键盘和 roll 矮一点，避免主内容被挤没 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .roll { max-height: 168px; }
+  .kbd__inner { height: 96px; }
+  .key--w { height: 96px; }
+  /* 白键 96 − 黑键 52 = 44：黑键下方仍留出整整一个触区高度的白键 */
+  .key--b { height: 52px; }
+  .tabs button { min-height: 48px; }
+  main { padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
+}
+
+@media (min-width: 600px) {
+  main { padding: 18px 18px calc(84px + env(safe-area-inset-bottom)); }
+  .kv { grid-template-columns: 7.2em 1fr; }
+}
+
+/* ─────────────────────────── 练习舞台（F1.5） ─────────────────────────── */
+
+/* 顶条：曲目 / 模式 / 倍率与当前段 BPM / 输入与输出 / 暂停与停止。
+ * sticky 在 appbar 下面，--appbar-h 由 JS 按实测高度写入（appbar 高度会随字号和折行变）。
+ * 这一条永远不折叠：状态和「停下来」的能力不能藏进菜单。 */
+.stagebar {
+  position: sticky;
+  top: var(--appbar-h, 72px);
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+
+.stagebar__id {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.stagebar__title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stagebar__mode {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  color: var(--cyan);
+}
+
+.stagebar__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.stagebar__act {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.stagebar__act button {
+  min-height: var(--tap);
+}
+
+.stagewrap {
+  display: block;
+}
+
+.practice-pedals {
+  margin-top: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+
+.practice-pedal {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.7fr) minmax(0, 1fr);
+  gap: 3px 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.practice-pedal strong { grid-row: span 2; align-self: start; color: var(--ink); }
+.practice-pedal span { color: var(--muted); font-size: 12.5px; }
+.practice-pedal__actual { color: var(--cyan) !important; }
+
+.practice-evidence {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgba(102, 191, 196, 0.05);
+  font-size: 12.5px;
+}
+
+.practice-evidence div { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 8px; }
+.practice-evidence strong { color: var(--ink-dim); }
+.practice-evidence span { color: var(--muted); }
+
+.stagecol {
+  min-width: 0;
+}
+
+/* 舞台本体。横向滚动发生在里面的 .stage__pan（= .kbd）上，
+ * 所以整页不会被 828px 的琴键宽度顶出横向滚动条。 */
+.stage {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #0b1119;
+  overflow: hidden;
+}
+
+.stage__pan {
+  border: 0;
+  border-radius: 0;
+}
+
+/* 宽度由 JS 按 Stage.geometry.width 写入。瀑布流、触键线、琴键共用它，
+ * 所以横向平移到哪里，音条和琴键都在同一根竖轴上。 */
+.stage__track {
+  position: relative;
+}
+
+.stage__flow {
+  position: relative;
+  height: var(--flow-h, 210px);
+  /* 竖线画在白键边界上（每 46px 一根），只是背景装饰，不参与任何计时 */
+  background:
+    linear-gradient(180deg, rgba(11, 17, 25, 0.95) 0%, rgba(11, 17, 25, 0) 16%),
+    repeating-linear-gradient(90deg, transparent 0 45px, rgba(44, 58, 75, 0.45) 45px 46px);
+}
+
+.stage__bars {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+/* 音条。位置和长度全部由 Stage.view 算好后写进 style，
+ * 这里没有任何 animation / transition —— 画面绝不自己走谱。 */
+.bar {
+  position: absolute;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.4);
+}
+
+.bar--R { background: var(--cyan); }
+.bar--L { background: var(--amber); }
+.bar--unknown { background: #7f8894; }
+.bar--black { filter: brightness(0.84); }
+.bar--past { opacity: 0.3; }
+
+.bar--hit {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+/* 触键线：音条走到这条线就是该弹的时刻 */
+.stage__hit {
+  position: relative;
+  height: 3px;
+  background: var(--cyan);
+  z-index: 3;
+}
+
+/* 当前组 / 下一组：贴着键盘下沿，不盖住音条和琴键 */
+.nowrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  min-height: 30px;
+}
+
+.nowrow__label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.nowrow__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.nowrow__pill--now { border-color: var(--cyan); color: var(--cyan); }
+.nowrow__pill--next { border-color: var(--line); color: var(--muted); }
+.nowrow__pill--done { border-color: var(--ok); color: var(--ok); }
+.nowrow__pill--wait { border-color: var(--danger); color: var(--danger); }
+
+/* 局部练习横幅：定位过之后，成绩就不是完整一遍了。
+ * 这句话必须在统计和结束提示旁边一直挂着，不能只写在某个角落的说明里。 */
+.partial {
+  margin: 10px 0 0;
+  padding: 9px 11px;
+  border: 1px solid var(--amber);
+  border-radius: var(--radius-sm);
+  background: rgba(215, 166, 84, 0.09);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-dim);
+}
+
+.partial strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--amber);
+  font-size: 13.5px;
+}
+
+/* 定位控件 */
+.seekrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.seekrow button {
+  min-height: var(--tap);
+}
+
+.seekrow input[type="range"] {
+  flex: 1 1 150px;
+  min-width: 120px;
+  min-height: var(--tap);
+  accent-color: var(--amber);
+}
+
+/* AI 调参：窄屏是独立区块（进入前先真的暂停），宽屏变成可收起侧栏 */
+.aipanel {
+  margin-top: 12px;
+  background: var(--surface);
+  border: 1px solid var(--cyan);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+
+.aipanel .card__head {
+  margin-bottom: 8px;
+}
+
+/* 折叠控制 */
+.ctl {
+  margin-top: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.ctl > summary {
+  min-height: var(--tap);
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink-dim);
+  list-style: none;
+}
+
+.ctl > summary::-webkit-details-marker { display: none; }
+
+.ctl > summary::before {
+  content: "▸";
+  margin-right: 8px;
+  color: var(--amber);
+}
+
+.ctl[open] > summary::before { content: "▾"; }
+
+.ctl__body {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+/* 总览可点击平移；键盘操作走下面的低/高八度按钮 */
+.mini {
+  cursor: pointer;
+}
+
+/* 窄屏进 AI 调参区：舞台整块让位，AI 区独占一屏。
+ * 这就是"先暂停进入独立区"的意思——不是把面板追加到长页面的最下面，
+ * 让用户滚半天才看见。返回仍然要用户明确点一次。 */
+@media (max-width: 899px) {
+  .stagewrap--aisolo .stagecol { display: none; }
+}
+
+@media (min-width: 900px) {
+  /* 平板/宽屏以完整练习舞台为主：右侧固定保留三踏板，AI 仅在其下方显示。 */
+  main { max-width: 1180px; }
+
+  .stagewrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 286px;
+    gap: 14px;
+    align-items: start;
+  }
+
+  .stagewrap > .practice-pedals {
+    grid-column: 2;
+    grid-row: 1;
+    margin-top: 0;
+  }
+
+  .stagewrap > .aipanel {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .stagewrap--solo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .aipanel {
+    margin-top: 0;
+  }
+}
+
+/* 横屏：瀑布流和键盘一起矮下来，但同轴关系不变。
+ *
+ * 这里的重点不是"好看"：390px 高的屏幕上，sticky 的 appbar + sticky 的顶条
+ * + fixed 的底部导航如果各占 100px，中间就只剩一条缝，折叠面板里的按钮会被
+ * 上下两条永久盖住，谁都点不到（实测被 Playwright 的命中测试挡下来过）。
+ * 所以横屏必须把两条常驻栏压扁，把可点击的净空留出来。
+ * 触区仍然是 44px —— 压扁的是内边距和字号，不是按钮本身。 */
+@media (orientation: portrait) and (min-width: 600px) {
+  .screen--stage::before {
+    content: "平板竖屏：建议转横屏使用完整练习舞台";
+    display: block;
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--amber);
+    border-radius: var(--radius-sm);
+    color: var(--amber);
+    background: rgba(215, 166, 84, 0.09);
+    font-size: 13px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .stage__flow { height: 76px; }
+
+  .simbar { padding: 2px 12px; font-size: 11px; }
+  .appbar__row { padding: 3px 12px; }
+  .appbar__title { font-size: 14px; }
+  .appbar__sub { display: none; }
+
+  /* 横屏把顶条压成两行：第一行「曲目 + 开始/暂停/停止」，第二行状态 chip。
+   * 不改 DOM 顺序，只用 flex order 换视觉次序，竖屏保持原样。
+   * 三行会让常驻栏吃掉 104px，中间的净空就不够放下瀑布流 + 键盘。 */
+  .stagebar { padding: 4px 8px; gap: 4px 8px; margin-bottom: 8px; }
+  .stagebar__id { flex: 0 1 auto; order: 1; }
+  .stagebar__act { order: 2; }
+  .stagebar__meta { order: 3; flex: 1 1 100%; }
+  .stagebar__title { font-size: 13.5px; max-width: 28vw; }
+  .stagebar__meta .chip { font-size: 11px; padding: 1px 8px; }
+  .stagebar__act button { padding: 0 10px; font-size: 12.5px; }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

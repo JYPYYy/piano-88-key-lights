@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>夜练 Piano Companion · F1 产品原型</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+
+<header class="appbar">
+  <div class="appbar__row">
+    <h1 class="appbar__title">夜练 Piano Companion<span class="appbar__sub">F1 产品原型</span></h1>
+    <button id="btnMaint" class="btn--ghost btn--sm" type="button">设备与设置</button>
+  </div>
+  <!-- 模拟标识跟着 appbar 一起 sticky：任何屏幕、任何滚动位置都看得见 -->
+  <div class="simbar" id="simbar" role="status">
+    <span class="simbar__dot" aria-hidden="true"></span>
+    <span class="simbar__text" id="simbarText">模拟演示 · 未连接真琴 · 不上传文件/调用AI</span>
+  </div>
+</header>
+
+<main>
+  <!-- ══════════════════ 首页 ══════════════════ -->
+  <section class="screen" id="screen-home">
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">今天想弹什么？</h2>
+        <span class="card__hint">输入后只演示检索流程</span>
+      </div>
+      <label class="field" for="askInput">告诉它你想找什么曲子</label>
+      <textarea id="askInput" placeholder="例如：帮我找有何不可钢琴曲"></textarea>
+      <p class="row" style="margin:12px 0 0">
+        <button id="btnAsk" class="btn--primary" type="button">开始检索（模拟）</button>
+        <button id="btnAskExample" class="btn--ghost btn--sm" type="button">填入示例问题</button>
+      </p>
+      <div id="askResult"></div>
+      <p class="note">这里不会发起任何网络请求，也不会调用任何模型。检索步骤、候选条目、许可状态全部是本原型内置的流程示例。</p>
+    </div>
+
+    <h3 class="sect-title">继续练习</h3>
+    <div id="homeRecent"></div>
+
+    <h3 class="sect-title">曲库里的自制练习</h3>
+    <div id="homeScores"></div>
+  </section>
+
+  <!-- ══════════════════ 曲库 ══════════════════ -->
+  <section class="screen" id="screen-library" hidden>
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">曲库</h2>
+        <span class="card__hint" id="libCount"></span>
+      </div>
+      <label class="field" for="libSearch">搜索标题 / 作者 / 难度</label>
+      <input id="libSearch" type="search" placeholder="在已导入的曲目里过滤" autocapitalize="off" spellcheck="false">
+      <div class="seg" id="libHandFilter" style="margin-top:10px" role="group" aria-label="按手别过滤">
+        <button type="button" data-hand="all" aria-pressed="true">全部</button>
+        <button type="button" data-hand="R" aria-pressed="false">右手</button>
+        <button type="button" data-hand="L" aria-pressed="false">左手</button>
+        <button type="button" data-hand="both" aria-pressed="false">双手</button>
+      </div>
+    </div>
+    <div id="libList"></div>
+
+    <h3 class="sect-title">导入</h3>
+    <div id="libImport"></div>
+  </section>
+
+  <!-- ══════════════════ 曲谱工作台 ══════════════════ -->
+  <section class="screen" id="screen-workbench" hidden>
+    <div class="backbar">
+      <button id="btnBackLib" class="btn--ghost btn--sm" type="button">← 返回曲库</button>
+    </div>
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title" id="wbTitle">—</h2>
+      </div>
+      <dl class="kv" id="wbMeta"></dl>
+      <div class="row row--tight" style="margin-top:10px" id="wbRevBar"></div>
+    </div>
+
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">Piano roll</h2>
+        <span class="card__hint">横轴 tick / 小节，纵轴音名 + MIDI 号</span>
+      </div>
+      <div class="roll" id="roll" tabindex="0" aria-label="piano roll，可在容器内滚动">
+        <div class="roll__canvas" id="rollCanvas"></div>
+      </div>
+      <div class="row row--tight" style="margin-top:10px">
+        <button class="btn--sm" type="button" data-zoom="out">缩小</button>
+        <button class="btn--sm" type="button" data-zoom="in">放大</button>
+        <span class="chip chip--muted" id="wbZoom"></span>
+      </div>
+      <p class="note" id="wbSelInfo"></p>
+      <div class="row row--tight" style="margin-top:8px">
+        <button id="btnSelClear" class="btn--sm" type="button">清除选区</button>
+        <button id="btnSelLoop" class="btn--sm" type="button">把选区设为循环 A–B</button>
+      </div>
+      <p class="note">在空白处按住横向拖动可以选一段 tick 区间；点音符块选中单个音符。区间用 [A, B) 表示，B 那一刻不含在内。</p>
+    </div>
+
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">速度</h2>
+        <span class="card__hint">倍率作用在 tempo map 上</span>
+      </div>
+      <div class="seg" id="wbSpeed" role="group" aria-label="练习速度倍率"></div>
+      <p class="note" id="wbSpeedInfo"></p>
+    </div>
+
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">改谱演示</h2>
+        <span class="card__hint">选中音符 → 建议 → 前后对比 → 确认 → 撤销</span>
+      </div>
+      <div id="wbEdit"></div>
+    </div>
+
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">「4 分钟这里音高不对」怎么定位</h2>
+      </div>
+      <div id="wbLocate"></div>
+    </div>
+  </section>
+
+  <!-- ══════════════════ 练习舞台 ══════════════════ -->
+  <section class="screen screen--stage" id="screen-practice" hidden>
+
+    <!-- 常驻顶条：曲目、模式、倍率与当前段 BPM、输入/输出分别显示，暂停与停止始终在这里。
+         这一条不进折叠面板：状态和「停下来」的能力任何时候都必须一眼看到。 -->
+    <div class="stagebar" id="prBar">
+      <div class="stagebar__id">
+        <span class="stagebar__title" id="prScore">—</span>
+        <span class="stagebar__mode" id="prModeNow">等待模式</span>
+      </div>
+      <div class="stagebar__meta">
+        <span class="chip chip--amber" id="prSpeedNow">100%</span>
+        <span class="chip chip--muted" id="prBpmNow">— BPM</span>
+        <span class="chip chip--warn" id="prIn">输入：未连接</span>
+        <span class="chip chip--muted" id="prOut">输出：未开启</span>
+      </div>
+      <div class="stagebar__act">
+        <button id="btnPrStart" class="btn--primary btn--sm" type="button">开始</button>
+        <button id="btnPrPause" class="btn--sm" type="button" disabled>暂停</button>
+        <button id="btnPrReset" class="btn--sm" type="button" title="停止并回到起点">停止</button>
+        <button id="btnPrAudio" class="btn--sm" type="button" hidden>开启声音</button>
+        <button id="btnPrAi" class="btn--ghost btn--sm" type="button" aria-expanded="false">AI 调参</button>
+      </div>
+    </div>
+
+    <div class="stagewrap" id="prWrap">
+      <div class="stagecol">
+        <!-- 舞台：瀑布流、触键线、琴键在**同一个**横向平移容器里，
+             所以横向怎么拖都不会出现「音条和琴键错开一格」。 -->
+        <div class="stage" id="prStage">
+          <div class="stage__pan kbd" id="kbd">
+            <div class="stage__track" id="prTrack">
+              <div class="stage__flow" id="prFlow">
+                <div class="stage__bars" id="prBars"></div>
+              </div>
+              <div class="stage__hit" id="prHit" aria-hidden="true"></div>
+              <div class="kbd__inner" id="kbdInner"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 当前组 / 下一组：贴着键盘下沿，不压在音条或琴键上面 -->
+        <div class="nowrow" id="prNow"></div>
+        <p class="note" id="prRange"></p>
+
+        <div class="row row--tight" style="margin-top:8px">
+          <button id="btnPedal" class="btn--sm" type="button" aria-pressed="false">踏板 CC64：抬起</button>
+          <span class="chip chip--muted" id="pedalInfo">CC64 = 0</span>
+        </div>
+
+        <div class="practice-evidence" id="prEvidence" aria-live="polite">
+          <div><strong>实体灯</strong><span id="prLightState">离线 · 未驱动 · 灯位待实测校准</span></div>
+          <div><strong>设备确认</strong><span id="prDeviceState">未连接真琴；当前仅为离线演示</span></div>
+          <div><strong>实际输入</strong><span id="prInputState">屏幕键盘 / fixture 输入，不代表真琴输入</span></div>
+        </div>
+
+        <div class="feedback feedback--info" id="prFeedback">选好模式后按「开始」。</div>
+
+        <!-- 定位：节奏模式给时间轴，等待模式给上一组/下一组。两者都是真跳转。 -->
+        <div class="seekrow" id="prSeekRow"></div>
+
+        <div class="stats" id="prStats"></div>
+
+        <div class="card">
+          <div class="card__head">
+            <h2 class="card__title" id="prPanelTitle">等待模式</h2>
+            <span class="card__hint" id="prPanelHint"></span>
+          </div>
+          <div id="prPanel"></div>
+        </div>
+      </div>
+
+      <aside class="practice-pedals" id="prPedals" aria-label="练习踏板提示与实际输入">
+        <div class="card__head"><h2 class="card__title">三踏板</h2><span class="card__hint">谱面要求 / 实际输入</span></div>
+        <div class="practice-pedal" data-pedal="64"><strong>右 · 延音</strong><span class="practice-pedal__score">谱面要求：离线演示</span><span class="practice-pedal__actual">实际 CC64：抬起</span></div>
+        <div class="practice-pedal" data-pedal="66"><strong>中 · 选择延音</strong><span class="practice-pedal__score">谱面要求：未加载设备谱面</span><span class="practice-pedal__actual">实际 CC66：未连接真琴</span></div>
+        <div class="practice-pedal" data-pedal="67"><strong>左 · 柔音</strong><span class="practice-pedal__score">谱面要求：未加载设备谱面</span><span class="practice-pedal__actual">实际 CC67：未连接真琴</span></div>
+        <p class="note">休止时没有目标灯；踏板要求仍看右侧面板。此处不新增踏板灯。</p>
+      </aside>
+
+      <!-- AI 调参：宽屏是可收起侧栏；窄屏点开会**先真的暂停**，再进入独立区，
+           返回也要明确点一下，不用大浮层盖住正在演奏的地方。 -->
+      <aside class="aipanel" id="prAi" hidden aria-label="AI 调参（模拟提案）">
+        <div class="card__head">
+          <h2 class="card__title">AI 调参 · 模拟提案</h2>
+          <button id="btnPrAiClose" class="btn--sm" type="button">返回练习</button>
+        </div>
+        <div id="prAiBody"></div>
+      </aside>
+    </div>
+
+    <!-- 88 键总览：点一下就把下面的局部键盘平移过去 -->
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">88 键总览</h2>
+        <span class="card__hint">A0–C8 · MIDI 21–108 · 52 白 36 黑</span>
+      </div>
+      <div class="mini" id="miniKeys"></div>
+      <div class="row row--tight" style="margin-top:10px">
+        <button class="btn--sm" type="button" data-kbd="-12">↓ 低八度</button>
+        <button class="btn--sm" type="button" data-kbd="12">↑ 高八度</button>
+        <span class="chip chip--muted" id="kbdRange"></span>
+      </div>
+      <p class="note" id="miniInfo"></p>
+    </div>
+
+    <!-- 手别 / 速度 / 循环等控制可折叠。默认展开：不靠藏起来换取「不溢出」。 -->
+    <details class="ctl" id="prCtl" open>
+      <summary>练习设置：曲目 · 模式 · 手别 · 速度 · 循环</summary>
+      <div class="ctl__body">
+        <label class="field" for="prScoreSel">曲目</label>
+        <select id="prScoreSel"></select>
+
+        <label class="field">模式</label>
+        <div class="seg" id="prMode" role="group" aria-label="练习模式">
+          <button type="button" data-mode="wait" aria-pressed="true">等待模式</button>
+          <button type="button" data-mode="rhythm" aria-pressed="false">节奏模式</button>
+          <button type="button" data-mode="keys" aria-pressed="false">认键</button>
+          <button type="button" data-mode="pedal" aria-pressed="false">踏板</button>
+          <button type="button" data-mode="duet" aria-pressed="false">双人合奏</button>
+          <button type="button" data-mode="sight_reading" aria-pressed="false">视奏</button>
+          <button type="button" data-mode="demo" aria-pressed="false">演示播放</button>
+        </div>
+
+        <label class="field">手别</label>
+        <div class="seg" id="prHand" role="group" aria-label="练习手别">
+          <button type="button" data-hand="both" aria-pressed="true">双手</button>
+          <button type="button" data-hand="R" aria-pressed="false">只练右手 R</button>
+          <button type="button" data-hand="L" aria-pressed="false">只练左手 L</button>
+        </div>
+        <p class="note" id="prHandNote"></p>
+
+        <label class="field">速度</label>
+        <div class="seg" id="prSpeed" role="group" aria-label="练习速度"></div>
+
+        <div class="row row--tight" style="margin-top:12px">
+          <button id="btnPrLoop" class="btn--sm" type="button">循环：关</button>
+          <span class="chip chip--muted" id="prLoopInfo">未设循环区间</span>
+        </div>
+        <p class="note">按下 = NoteOn，松开 = NoteOff。踏板只改 CC64，不产生任何 NoteOn，也不会替你按住目标音。</p>
+      </div>
+    </details>
+  </section>
+
+  <!-- ══════════════════ 教学 ══════════════════ -->
+  <section class="screen" id="screen-lessons" hidden>
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">教学短课</h2>
+        <span class="card__hint">认键 → 和弦 → 分手 → 时值 → 踏板</span>
+      </div>
+      <p class="note note--first">每节课只改本原型里的模拟状态。没有指法传感器，所以不判断你用哪根手指，也不给「AI 认证几级」。</p>
+    </div>
+    <div id="lessonList"></div>
+    <div id="lessonPanel"></div>
+  </section>
+
+  <!-- ══════════════════ 设备与设置（二级） ══════════════════ -->
+  <section class="screen" id="screen-maint" hidden>
+    <div class="backbar">
+      <button id="btnBackHome" class="btn--ghost btn--sm" type="button">← 返回</button>
+    </div>
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">设备与设置</h2>
+        <span class="card__hint">二级入口，不占首页</span>
+      </div>
+      <p class="note note--first" id="maintDevice"></p>
+      <div id="maintPipeline" class="debug-pipeline" aria-label="分层调试与测试顺序"></div>
+      <div id="maintDemoTest" class="debug-test" aria-label="基础 Demo 离线自测"></div>
+      <div id="maintPracticeTest" class="debug-test" aria-label="单人练习离线自测"></div>
+      <div id="maintScreenshotTest" class="debug-test" aria-label="曲谱与截图离线自测"></div>
+      <div id="maintDuetTest" class="debug-test" aria-label="同琴双人离线自测"></div>
+      <div id="maintComplexTest" class="debug-test" aria-label="复杂功能边界离线自测"></div>
+    </div>
+    <div id="maintList"></div>
+
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">「按键映射错」</h2>
+        <span class="card__hint">先分清是哪一种</span>
+      </div>
+      <div id="maintMapping"></div>
+    </div>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs" aria-label="主导航">
+  <button type="button" data-screen="home" aria-current="page">首页</button>
+  <button type="button" data-screen="library">曲库</button>
+  <button type="button" data-screen="practice">练习</button>
+  <button type="button" data-screen="lessons">教学</button>
+</nav>
+
+<script src="./app.js"></script>
+</body>
+</html>

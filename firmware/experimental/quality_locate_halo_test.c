@@ -1,0 +1,304 @@
+// 定位与跟弹的精确灯位回归；保留旧文件名以兼容现有测试入口。
+// 默认使用标称几何三灯，不借邻键；校准后使用实际锚点与三/四灯宽度。
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "quality_check.h"
+#include "piano_key_mapping.h"
+
+typedef struct
+{
+    unsigned first;
+    unsigned count;
+    bool black;
+} expected_span_t;
+
+// 黄金灯号不调用映射函数推导；逐灯比较三个通道，也检查目标之外没有残光。
+static void assert_frame(const uint8_t frame[QUALITY_FRAME_BYTES],
+                         const expected_span_t *spans, unsigned count, uint8_t level,
+                         bool reverse)
+{
+    unsigned led, span;
+    for (led = 0; led < QUALITY_LEDS; led++)
+    {
+        unsigned position = reverse ? QUALITY_LEDS - 1 - led : led;
+        uint8_t expected[3] = {0, 0, 0};
+        for (span = 0; span < count; span++)
+        {
+            if (position >= spans[span].first &&
+                position < spans[span].first + spans[span].count)
+            {
+                expected[0] = spans[span].black ? 0 : level;
+                expected[1] = spans[span].black ? level : 0;
+                expected[2] = level;
+            }
+        }
+        assert(frame[led * 3] == expected[0]);
+        assert(frame[led * 3 + 1] == expected[1]);
+        assert(frame[led * 3 + 2] == expected[2]);
+    }
+}
+
+// 高音端入口的标称黄金位置：C4=95..97、C#4=93..95、E4=88..90。
+static const expected_span_t C4[] = {{95, 3, false}};
+static const expected_span_t CS4[] = {{93, 3, true}};
+static const expected_span_t TWO[] = {{95, 3, false}, {88, 3, false}};
+static const expected_span_t CHORD[] = {{95, 3, false}, {88, 3, false}, {81, 3, false}};
+static const expected_span_t FOUR[] = {
+    {95, 3, false}, {88, 3, false}, {81, 3, false}, {71, 3, false}};
+
+static void start_session(quality_check_t *check, uint64_t now)
+{
+    quality_check_init(check);
+    assert(quality_check_start(check, 1, 1, 0, now, 0, 0, true));
+    assert(quality_check_renew(check, now));
+}
+
+int main(void)
+{
+    quality_check_t check;
+    uint8_t frame[QUALITY_FRAME_BYTES];
+    unsigned direction, width;
+    const uint64_t now = 1000;
+
+    piano_key_mapping_clear();
+    // 1..5) 白键、黑键、最低亮度、两/四目标，在两种入口方向下均检查完整灯位。
+    for (direction = 0; direction < 2; direction++)
+    {
+        const uint8_t one[] = {60}, black[] = {61};
+        const uint8_t two[] = {60, 64}, four[] = {60, 64, 67, 72};
+        start_session(&check, now);
+        check.high_first = direction != 0;
+        assert(quality_check_locate(&check, 2, one, 1, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, C4, 1, 12, direction == 0);
+        assert(quality_check_locate(&check, 3, black, 1, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, CS4, 1, 12, direction == 0);
+        assert(quality_check_locate(&check, 4, one, 1, 1, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, C4, 1, 1, direction == 0);
+        assert(quality_check_locate(&check, 5, two, 2, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, TWO, 2, 12, direction == 0);
+        assert(quality_check_locate(&check, 6, four, 4, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, FOUR, 4, 12, direction == 0);
+    }
+
+    // 相邻黑白键共享灯时仍按最近目标归属，不额外亮邻键，也不混色。
+    {
+        const uint8_t adjacent[] = {60, 61};
+        const expected_span_t spans[] = {{93, 3, true}, {96, 2, false}};
+        start_session(&check, now);
+        assert(quality_check_locate(&check, 2, adjacent, 2, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, spans, 2, 12, false);
+    }
+
+    // 6) 超过上限仍然拒收，不能悄悄截断。
+    {
+        const uint8_t five[] = {60, 64, 67, 72, 76};
+        start_session(&check, now);
+        assert(!quality_check_locate(&check, 2, five, 5, 12, now));
+    }
+
+    // 7) 两端仍只点自己的三灯，两种入口方向都不能额外借灯。
+    for (direction = 0; direction < 2; direction++)
+    {
+        const uint8_t lowest[] = {21}, highest[] = {108};
+        const expected_span_t low[] = {{173, 3, false}}, high[] = {{0, 3, false}};
+        start_session(&check, now);
+        check.high_first = direction != 0;
+        assert(quality_check_locate(&check, 2, lowest, 1, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, low, 1, 12, direction == 0);
+        assert(quality_check_locate(&check, 3, highest, 1, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, high, 1, 12, direction == 0);
+    }
+
+    // 8) 合法校准必须成功，不能跳过；三/四灯都使用校准灯号而非标称方向。
+    for (width = 3; width <= 4; width++)
+    {
+        const uint8_t one[] = {60}, black[] = {61};
+        const uint8_t edges[] = {21, 108};
+        piano_key_calibration_t cal = {.anchors = {1, 79, 174}, .width = (uint8_t)width};
+        const expected_span_t white_span[] = {{78, width, false}};
+        const expected_span_t black_span[] = {{width == 3 ? 80 : 79, width, true}};
+        const expected_span_t edge_spans[] = {{0, width, false}, {173, 3, false}};
+        assert(piano_key_mapping_set(&cal));
+        assert(piano_key_mapping_calibrated());
+        start_session(&check, now);
+        assert(quality_check_locate(&check, 2, one, 1, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, white_span, 1, 12, false);
+        assert(quality_check_locate(&check, 3, black, 1, 1, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, black_span, 1, 1, false);
+        assert(quality_check_locate(&check, 4, edges, 2, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, edge_spans, 2, 12, false);
+        assert(quality_check_follow(&check, 5, 12, now));
+        assert(quality_check_follow_targets(&check, one, 1, 0, 2, 1));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, white_span, 1, 12, false);
+        assert(quality_check_follow_targets(&check, black, 1, 1, 2, 1));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, black_span, 1, 12, false);
+        assert(quality_check_follow_targets(&check, NULL, 0, 2, 2, 0));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, NULL, 0, 0, false);
+        piano_key_mapping_clear();
+        assert(!piano_key_mapping_calibrated());
+    }
+
+    // 9) 跟弹：同一段渲染，但孤键不借邻键——借来的键会诱导按错。
+    {
+        const uint8_t one[] = {60};
+        start_session(&check, now);
+        assert(quality_check_follow(&check, 2, 12, now));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, NULL, 0, 0, false);   // 还没给第一组，什么都不该亮
+        assert(quality_check_follow_targets(&check, one, 1, 0, 40, 1));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, C4, 1, 12, false);
+    }
+
+    // 10) 跟弹推进：换一组即换灯，弹完给 0 组就全灭，不留上一组的残影。
+    {
+        const uint8_t chord[] = {60, 64, 67};
+        start_session(&check, now);
+        assert(quality_check_follow(&check, 2, 12, now));
+        assert(quality_check_follow_targets(&check, chord, 3, 5, 40, 3));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, CHORD, 3, 12, false);
+        assert(quality_check_follow_targets(&check, (uint8_t[]){61}, 1, 6, 40, 1));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, CS4, 1, 12, false);
+        assert(quality_check_follow_targets(&check, NULL, 0, 40, 40, 0));
+        quality_check_frame(&check, now, frame);
+        assert_frame(frame, NULL, 0, 0, false);
+    }
+
+    // 11) 跟弹的目标只能由设备给，浏览器那条通用命令进不来；坏目标一律拒绝。
+    {
+        const uint8_t bad_low[] = {20};
+        const uint8_t bad_high[] = {109};
+        const uint8_t duplicated[] = {60, 60};
+        const uint8_t five[] = {60, 62, 64, 65, 67};
+        const uint8_t color[3] = {12, 12, 12};
+        start_session(&check, now);
+        assert(!quality_check_command(&check, 2, QUALITY_FOLLOW, color, now));
+        assert(check.mode != QUALITY_FOLLOW);
+        assert(!quality_check_follow_targets(&check, bad_low, 1, 0, 1, 1));   // 还没进跟弹
+        assert(quality_check_follow(&check, 3, 12, now));
+        assert(!quality_check_follow_targets(&check, bad_low, 1, 0, 1, 1));
+        assert(!quality_check_follow_targets(&check, bad_high, 1, 0, 1, 1));
+        assert(!quality_check_follow_targets(&check, duplicated, 2, 0, 1, 2));
+        assert(!quality_check_follow_targets(&check, five, 5, 0, 1, 5));      // 超过一次能点的数量
+        assert(check.target_count == 0);
+        assert(!quality_check_follow(&check, 4, 0, now));            // 亮度必须非零
+        assert(!quality_check_follow(&check, 5, QUALITY_MAX_LEVEL + 1, now));
+    }
+
+    // 12) 模式名双向可逆，跟弹也在内。
+    {
+        quality_mode_t mode;
+        for (mode = QUALITY_OFF; mode <= QUALITY_FOLLOW; mode++)
+        {
+            assert(quality_mode_from_name(quality_mode_name(mode)) == mode);
+        }
+        assert(strcmp(quality_mode_name(QUALITY_FOLLOW), "follow") == 0);
+        assert(quality_mode_from_name("nope") == QUALITY_OFF);
+    }
+
+    // 13) 进度随目标一起报，自相矛盾的进度一律拒绝——页面会照着显示假数字。
+    {
+        const uint8_t one[] = {60};
+        const uint8_t six[] = {60, 64, 67, 72};
+        start_session(&check, now);
+        assert(quality_check_follow(&check, 2, 12, now));
+        assert(check.follow_total == 0 && check.follow_index == 0 && check.follow_notes == 0);
+        assert(quality_check_follow_targets(&check, one, 1, 7, 1659, 1));
+        assert(check.follow_index == 7 && check.follow_total == 1659 && check.follow_notes == 1);
+        // 一组六个音只点得出四个：notes 如实报六，点亮的仍是四。
+        assert(quality_check_follow_targets(&check, six, 4, 8, 1659, 6));
+        assert(check.follow_notes == 6 && check.target_count == 4);
+        // 弹完：index 等于 total，什么都不该亮。
+        assert(quality_check_follow_targets(&check, NULL, 0, 1659, 1659, 0));
+        assert(check.follow_index == check.follow_total && check.target_count == 0);
+
+        assert(!quality_check_follow_targets(&check, one, 1, 1660, 1659, 1));  // 越过末尾
+        assert(!quality_check_follow_targets(&check, one, 1, 3, 0, 1));        // 没曲子却有进度
+        assert(!quality_check_follow_targets(&check, NULL, 0, 0, 0, 3));       // 同上
+        assert(!quality_check_follow_targets(&check, one, 1, 0, 10, 17));      // 一组不可能 17 个音
+        assert(!quality_check_follow_targets(&check, six, 4, 0, 10, 3));       // 点亮数多于总音数
+        // 被拒之后进度必须还是上一次那份，不能被改坏。
+        assert(check.follow_index == 1659 && check.follow_total == 1659);
+    }
+
+    // 14) 重开一次跟弹，上一首的进度必须清零。
+    {
+        const uint8_t one[] = {60};
+        start_session(&check, now);
+        assert(quality_check_follow(&check, 2, 12, now));
+        assert(quality_check_follow_targets(&check, one, 1, 30, 40, 1));
+        assert(quality_check_follow(&check, 3, 12, now));
+        assert(check.follow_index == 0 && check.follow_total == 0 && check.follow_notes == 0);
+    }
+
+    // 15) 错音计数走自己的入口，且自相矛盾的一律拒绝。
+    {
+        const uint8_t one[] = {60};
+        start_session(&check, now);
+        assert(quality_check_follow(&check, 2, 12, now));
+        assert(check.follow_wrong == 0 && check.follow_wrong_total == 0);
+        assert(!quality_check_follow_counts(&check, 0, 1));   // 还没载入曲子
+        assert(quality_check_follow_targets(&check, one, 1, 0, 100, 1));
+        assert(quality_check_follow_counts(&check, 2, 5));
+        assert(check.follow_wrong == 2 && check.follow_wrong_total == 5);
+        assert(!quality_check_follow_counts(&check, 6, 5));   // 本组比整轮还多
+        assert(check.follow_wrong == 2 && check.follow_wrong_total == 5);
+        // 换一个模式之后这个入口就不该再接受了。
+        {
+            const uint8_t color[3] = {12, 12, 12};
+            assert(quality_check_command(&check, 3, QUALITY_SOLID, color, now));
+            assert(!quality_check_follow_counts(&check, 0, 0));
+        }
+    }
+
+    // 定位和跟弹都必须遵守停止、租约与时间回退门控，复用帧缓冲也不能残留。
+    {
+        unsigned follow;
+        const uint8_t one[] = {60};
+        for (follow = 0; follow < 2; follow++)
+        {
+            start_session(&check, now);
+            if (follow)
+            {
+                assert(quality_check_follow(&check, 2, 12, now));
+                assert(quality_check_follow_targets(&check, one, 1, 0, 1, 1));
+            }
+            else
+            {
+                assert(quality_check_locate(&check, 2, one, 1, 12, now));
+            }
+            quality_check_frame(&check, now, frame);
+            assert_frame(frame, C4, 1, 12, false);
+            quality_check_frame(&check, now + QUALITY_LEASE_US, frame);
+            assert_frame(frame, NULL, 0, 0, false);
+            quality_check_frame(&check, now - 1, frame);
+            assert_frame(frame, NULL, 0, 0, false);
+            quality_check_frame(&check, now, frame);
+            assert_frame(frame, C4, 1, 12, false);
+            quality_check_stop(&check, false);
+            quality_check_frame(&check, now, frame);
+            assert_frame(frame, NULL, 0, 0, false);
+        }
+    }
+
+    printf("quality locate/follow exact mapping: passed\n");
+    return 0;
+}

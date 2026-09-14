@@ -1,0 +1,51 @@
+# UNDEPLOYED: requires a dedicated piano-music user and root-owned code/venv.
+# Python 3.11+; no seed account, simulation, device backend or public routing.
+# Port 19317 must be checked before installation. This is loopback-only.
+[Unit]
+Description=Piano music library (UNDEPLOYED CANDIDATE)
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=piano-music
+Group=piano-music
+WorkingDirectory=/opt/piano-music/server
+ExecStart=/usr/bin/env --unset=PYTHONHOME --unset=PYTHONPATH /opt/piano-music/.venv/bin/python -B -s /opt/piano-music/server/music_service.py --data-dir /var/lib/piano-music --origin http://127.0.0.1:19317 --port 19317
+StateDirectory=piano-music
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillMode=control-group
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadOnlyPaths=/opt/piano-music
+ReadWritePaths=/var/lib/piano-music
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=64
+LimitNOFILE=1024
+LimitCORE=0
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=piano-music
+
+[Install]
+WantedBy=multi-user.target

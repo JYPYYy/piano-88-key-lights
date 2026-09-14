@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Host regression of the real piano_input task and follow/session/check engines.
+
+Only ESP/FreeRTOS, USB delivery, score publication and hardware/network I/O are
+stubbed. Generated C lives in TemporaryDirectory; no device/network access.
+Usage: python scripts/test_piano_follow_integration.py --cc gcc
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PRELUDE = r'''
+#include <assert.h>
+#include <setjmp.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <inttypes.h>
+#include "quality_check.h"
+#include "quality_follow.h"
+#include "practice_score.h"
+#include "piano_live_events.h"
+#include "piano_key_mapping.h"
+#define CONFIG_PIANO_INPUT_LIGHT_ECHO 1
+#define CONFIG_PIANO_QUALITY_CHECK 1
+#define CONFIG_PIANO_INPUT_CABLE 0
+#define CONFIG_PIANO_INPUT_CHANNEL 0
+#define ESP_OK 0
+#define ESP_ERR_NOT_FINISHED 1
+#define ESP_ERR_INVALID_STATE 2
+#define ESP_ERR_NO_MEM 3
+#define ESP_ERR_NOT_SUPPORTED 4
+#define MALLOC_CAP_SPIRAM 1
+#define PIANO_LIGHT_HIGH_FIRST 1
+#define PIANO_LIGHT_LOW_FIRST 0
+#define QUALITY_LINK_SESSION_MAX 65
+#define pdPASS 1
+#define pdMS_TO_TICKS(x) (x)
+#define ESP_LOGI(...) ((void)0)
+#define ESP_LOGW(...) ((void)0)
+#define ESP_LOGE(...) ((void)0)
+typedef int esp_err_t;
+typedef struct { uint64_t request_id, load_id, input_epoch, sequence; bool confirm_released; uint64_t deadline_us; } piano_practice_request_t;
+typedef struct { void *context; bool (*connected)(void *, uint64_t); bool (*input)(void *, const practice_input_event_t *); void (*interrupted)(void *); } midi_host_input_ops_t;
+typedef struct { bool installed, announced; uint64_t epoch, sequence; struct { unsigned interface_number, endpoint_address, max_packet_size; } endpoint; midi_host_input_ops_t ops; } midi_host_input_t;
+typedef enum { QUALITY_LINK_START, QUALITY_LINK_STOP, QUALITY_LINK_MODE, QUALITY_LINK_CALIBRATE } quality_link_action_t;
+typedef struct { uint64_t id; quality_link_action_t action; quality_mode_t mode; uint8_t color[3]; char session_id[65]; uint64_t deadline_us; uint8_t target_count, target_notes[QUALITY_LOCATE_MAX_TARGETS]; piano_key_calibration_t calibration; } quality_link_command_t;
+static uint64_t clock_us = 100000;
+static unsigned step, clears, frames, calibration_calls;
+static bool busy, pending, ack, score_ready = true, fail_frame;
+static uint32_t lease = 3000;
+static const char *scenario;
+static quality_link_command_t command;
+static jmp_buf done;
+static uint8_t displayed[QUALITY_FRAME_BYTES];
+static practice_target_group_t song[] = {
+    {.original_score_us=1, .count=2, .pitches={60,64}},
+    {.original_score_us=2, .count=1, .pitches={60}},
+    {.original_score_us=3, .count=1, .pitches={67}}
+};
+static int64_t esp_timer_get_time(void) { return (int64_t)clock_us; }
+static bool ota_update_busy(void) { return busy; }
+static void *heap_caps_malloc(size_t n, int caps) { (void)caps; return calloc(1,n); }
+static void heap_caps_free(void *p) { free(p); }
+static void piano_calibration_load(void) {}
+static bool piano_calibration_apply(const piano_key_calibration_t *c) { calibration_calls++; return piano_key_mapping_set(c); }
+static int piano_lights_start(int order) { (void)order; return ESP_OK; }
+static int piano_lights_clear(void) { clears++; memset(displayed,0,sizeof(displayed)); return ESP_OK; }
+static int piano_lights_show_frame(const uint8_t *f) { frames++; if(fail_frame) return 99; memcpy(displayed,f,sizeof(displayed)); return ESP_OK; }
+static int quality_link_start(void) { return ESP_OK; }
+static uint32_t quality_link_lease_ms(void) { return lease; }
+static bool quality_link_take(quality_link_command_t *out, uint32_t *ms) { *ms=lease; if(!pending) return false; *out=command; pending=false; return true; }
+static void quality_link_ack(uint64_t id, bool accepted) { (void)id; ack=accepted; }
+static void quality_link_publish(const quality_check_t *q, bool fault, bool connected, uint64_t epoch, uint64_t sequence, const int16_t *pedals, const piano_live_events_t *live) { (void)q;(void)fault;(void)connected;(void)epoch;(void)sequence;(void)pedals; assert(live != NULL); }
+bool practice_score_copy(practice_target_group_t *destination, uint16_t capacity, uint16_t *count) {
+    *count=0;
+    if(!score_ready || capacity<3) return false;
+    memcpy(destination,song,sizeof(song));*count=3;return true;
+}
+static int midi_host_input_start(midi_host_input_t *h,const midi_host_input_ops_t *ops) { h->ops=*ops;h->installed=true;h->announced=true;h->epoch=1;return ops->connected(NULL,1)?ESP_OK:99; }
+static int midi_host_input_stop(midi_host_input_t *h) { h->installed=false;return ESP_OK; }
+static int midi_host_input_poll(midi_host_input_t *h);
+static void vTaskDelay(unsigned ms);
+static void vTaskDelete(void *p) { (void)p; abort(); }
+static int xTaskCreate(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,void *handle) { (void)fn;(void)name;(void)stack;(void)arg;(void)priority;(void)handle;return pdPASS; }
+'''
+HARNESS = r'''
+static bool is(const char *name) { return strcmp(scenario,name)==0; }
+static void send_command(quality_link_action_t action,quality_mode_t mode) {
+    memset(&command,0,sizeof(command)); command.id=step+1; command.action=action;
+    command.mode=mode; command.color[0]=command.color[1]=command.color[2]=8;
+    strcpy(command.session_id,"test");command.deadline_us=clock_us+2000000;pending=true;
+}
+static void note(midi_host_input_t *h,unsigned pitch,bool down) {
+    practice_input_event_t e={0};e.input_epoch=h->epoch;e.sequence=++h->sequence;
+    e.device_time_us=clock_us;e.message.type=down?MIDI_EVENT_NOTE_ON:MIDI_EVENT_NOTE_OFF;
+    e.message.note=pitch;e.message.value=down?80:0;assert(h->ops.input(NULL,&e));
+}
+static int midi_host_input_poll(midi_host_input_t *h) {
+    if(step==0) {
+        if(is("held")) note(h,60,true);
+        if(is("nonzero")) { note(h,72,true);note(h,72,false); }
+        send_command(QUALITY_LINK_START,QUALITY_OFF);
+    } else if(step==1) send_command(QUALITY_LINK_MODE,QUALITY_FOLLOW);
+    else if(step==2) {
+        if(is("normal") || is("restart")) { note(h,60,true);note(h,64,true); }
+        else if(is("stop")) send_command(QUALITY_LINK_STOP,QUALITY_OFF);
+        else if(is("disconnect")) { h->announced=false;h->ops.interrupted(NULL); }
+        else if(is("ota")) {busy=true;note(h,60,true);note(h,64,true);}
+        else if(is("lease")) {lease=0;note(h,60,true);note(h,64,true);}
+        else if(is("fault")) fail_frame=true;
+        else if(is("gap")) {h->sequence++;note(h,60,true);}
+        else if(is("poll_error")) return 99;
+        else if(is("reject")) { score_ready=false;send_command(QUALITY_LINK_MODE,QUALITY_FOLLOW); }
+        else if(is("other_mode")) { send_command(QUALITY_LINK_MODE,QUALITY_SOLID); }
+        else if(is("calibrate") || is("calibrate_reject") ||
+                is("calibrate_ota") || is("calibrate_fault")) {
+            send_command(QUALITY_LINK_CALIBRATE,QUALITY_OFF);
+            command.calibration.width=3;command.calibration.anchors[0]=1;
+            command.calibration.anchors[1]=80;command.calibration.anchors[2]=174;
+            if(is("calibrate_reject")) command.deadline_us=clock_us;
+            if(is("calibrate_ota")) busy=true;
+            if(is("calibrate_fault")) s_light_fault=true;
+        }
+    } else if(step==3) {
+        if(is("normal")) note(h,60,true); // repeated On is not a fresh attack
+        else if(is("restart")) {note(h,60,false);note(h,64,false);send_command(QUALITY_LINK_MODE,QUALITY_FOLLOW);}
+        else if(is("other_mode")) {score_ready=false;send_command(QUALITY_LINK_MODE,QUALITY_FOLLOW);}
+        else {busy=false;fail_frame=false;lease=3000;note(h,60,true);note(h,64,true);}
+    } else if(step==4 && is("normal")) {note(h,60,false);note(h,60,true);}
+    else if(step==5 && is("normal")) note(h,67,true);
+    return ESP_OK;
+}
+static void vTaskDelay(unsigned ms) {
+    (void)ms;
+    if(step==0) {assert(s_quality.active);assert(s_quality_live.connected);}
+    if(step==1) {
+        if(is("held")) {
+            assert(!ack && !s_follow_active);assert(s_held[60]);assert(s_quality_live.held[39]);
+            assert(s_quality.target_count==0);longjmp(done,1);
+        }
+        assert(ack && s_follow_active);assert(s_quality.target_count==2);assert(frames>0);
+        if(is("nonzero")) longjmp(done,1);
+    }
+    if(step==2) {
+        if(is("normal") || is("restart")) {assert(s_quality.follow_index==1);assert(s_quality.target_count==1);assert(s_quality_live.sequence==2);}
+        else if(is("calibrate")) {assert(ack && s_follow_active && calibration_calls==1);assert(piano_key_mapping_calibrated());longjmp(done,1);}
+        else if(is("calibrate_reject")) {assert(!ack && s_follow_active && calibration_calls==0);assert(s_quality.target_count==2);longjmp(done,1);}
+        else if(!is("other_mode")) {
+            if(is("calibrate_ota") || is("calibrate_fault")) assert(!ack && calibration_calls==0);
+            assert(!s_follow_active);assert(s_follow.session.group_index==0);
+            assert(s_quality.mode!=QUALITY_FOLLOW || s_quality.target_count==0);
+            for(unsigned i=0;i<sizeof(displayed);i++) assert(displayed[i]==0);
+            if(is("disconnect") || is("lease") || is("gap") || is("poll_error")) assert(!s_quality_live.connected);
+        }
+    }
+    if(step==3) {
+        if(is("normal")) assert(s_quality.follow_index==1);
+        else if(is("restart")) {assert(ack && s_follow_active);assert(s_quality.follow_index==0);longjmp(done,1);}
+        else if(is("other_mode")) {assert(!ack);assert(s_quality.mode==QUALITY_SOLID);assert(!s_follow_active);assert(displayed[0]>0);longjmp(done,1);}
+        else {assert(!s_follow_active);assert(s_follow.session.group_index==0);longjmp(done,1);}
+    }
+    if(step==4 && is("normal")) assert(s_quality.follow_index==2);
+    if(step==5 && is("normal")) {assert(!s_follow_active);assert(s_quality.follow_index==3);assert(s_quality.target_count==0);assert(s_quality_live.sequence==5);longjmp(done,1);}
+    step++;assert(step<10);clock_us+=60000;
+}
+int main(int argc,char **argv) {
+    assert(argc==2);scenario=argv[1];
+    if(setjmp(done)==0) input_task(NULL);
+    free(s_follow_groups);printf("PASS %s\n",scenario);return 0;
+}
+'''
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cc', default=os.environ.get('CC', 'cc'))
+    args = parser.parse_args()
+    # Keep all production control flow, conditional compilation, static state and
+    # functions; replace includes only so ESP dependencies are explicitly stubbed.
+    source = (ROOT / 'firmware/main/piano_input.c').read_text(encoding='utf-8')
+    source = re.sub(r'^\s*#include[^\n]*$', '', source, flags=re.MULTILINE)
+    experimental = ROOT / 'firmware/experimental'
+    modules = ['quality_follow.c', 'practice_session.c', 'practice_input_sequence.c',
+               'quality_check.c', 'piano_key_mapping.c']
+    with tempfile.TemporaryDirectory(prefix='piano-follow-integration-') as folder:
+        work = Path(folder)
+        harness = work / 'integration.c'
+        harness.write_text(PRELUDE + '\n' + source + '\n' + HARNESS, encoding='utf-8')
+        executable = work / ('integration.exe' if os.name == 'nt' else 'integration')
+        subprocess.run([args.cc, '-std=c11', '-Wall', '-Wextra',
+                        '-Werror=implicit-function-declaration',
+                        '-I', str(experimental), '-I', str(ROOT / 'firmware/main'),
+                        str(harness), *[str(experimental / item) for item in modules],
+                        '-lm', '-o', str(executable)], check=True)
+        failures = []
+        for scenario in ['normal', 'restart', 'held', 'nonzero', 'stop', 'disconnect',
+                         'ota', 'lease', 'fault', 'gap', 'poll_error', 'reject',
+                         'other_mode', 'calibrate', 'calibrate_reject',
+                         'calibrate_ota', 'calibrate_fault']:
+            result = subprocess.run([str(executable), scenario], timeout=10)
+            if result.returncode:
+                failures.append(scenario)
+        if failures:
+            raise SystemExit('FAIL: ' + ', '.join(failures))
+    print('PASS: real piano_input task integration (17 scenarios)')
+
+if __name__ == '__main__':
+    main()

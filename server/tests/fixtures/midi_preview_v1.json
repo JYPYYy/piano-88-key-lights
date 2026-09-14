@@ -1,0 +1,35 @@
+{
+  "fixture_kind": "hand_authored_normalization_expectations_not_decoder_output",
+  "duration_us": 2000000,
+  "tick_us": [[0,0],[480,500000],[960,1000000],[1200,1500000],[1440,2000000]],
+  "canonical_hash": "4273e5e86c60c93321dd2be0b1f82d6b2730e3f0fbd02a35da077da9752126d4",
+  "canonical_payload": {
+    "schema_version": "midi-preview-v1",
+    "pairing_policy": "track-channel-pitch-fifo-source-order-v1",
+    "status": "review_required",
+    "timeline": {
+      "ppq": 480,
+      "total_ticks": 1440,
+      "tempo_map": [
+        {"tick":0,"microseconds_per_quarter":500000,"source":"file"},
+        {"tick":960,"microseconds_per_quarter":1000000,"source":"file"}
+      ],
+      "meter_map": [{"tick":0,"numerator":4,"denominator":4,"source":"file"}],
+      "key_signature_map": []
+    },
+    "tracks": [0],
+    "notes": [
+      {"note_id":"t0:e2","start_tick":0,"duration_tick":480,"pitch":60,"velocity":90,"release_velocity":0,"track_id":0,"channel":0,"hand":"unknown"},
+      {"note_id":"t0:e4","start_tick":480,"duration_tick":480,"pitch":60,"velocity":90,"release_velocity":0,"track_id":0,"channel":0,"hand":"unknown"},
+      {"note_id":"t0:e5","start_tick":480,"duration_tick":480,"pitch":64,"velocity":90,"release_velocity":0,"track_id":0,"channel":0,"hand":"unknown"},
+      {"note_id":"t0:e6","start_tick":480,"duration_tick":480,"pitch":67,"velocity":90,"release_velocity":0,"track_id":0,"channel":0,"hand":"unknown"},
+      {"note_id":"t0:e12","start_tick":960,"duration_tick":240,"pitch":60,"velocity":90,"release_velocity":0,"track_id":0,"channel":0,"hand":"unknown"},
+      {"note_id":"t0:e14","start_tick":1200,"duration_tick":240,"pitch":60,"velocity":90,"release_velocity":0,"track_id":0,"channel":0,"hand":"unknown"}
+    ],
+    "pedal_events": [
+      {"tick":960,"track_id":0,"sequence":11,"channel":0,"value":127},
+      {"tick":1440,"track_id":0,"sequence":16,"channel":0,"value":0}
+    ],
+    "warnings": []
+  }
+}

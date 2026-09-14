@@ -1,0 +1,1006 @@
+{
+  "schema_version": "f1-prototype-1",
+  "kind": "SIMULATION_FIXTURE",
+  "simulation": true,
+  "notice": "模拟演示 · 未连接真琴 · 不上传文件/调用AI",
+  "generated": "2026-09-08",
+  "provenance": "本文件全部内容为本项目自制的教学短段与流程示例。不含任何第三方曲谱数据，不代表任何真实曲目已被找到、下载或获得授权。",
+  "device": {
+    "connected": false,
+    "reason": "F1 原型不连接任何设备。这里的状态恒为未连接，不会因为点击按钮变成已连接。",
+    "calibration_revision": "cal-demo-0",
+    "calibration_note": "示例编号，未写入任何真实设备。"
+  },
+  "scores": [
+    {
+      "id": "etude-c5",
+      "title": "C 大调五音与和弦短练习",
+      "composer": "本项目自制",
+      "arranger": "本项目自制",
+      "source": "本原型自制教学短段",
+      "license": "自制素材，可自由用于本项目测试",
+      "difficulty": "入门",
+      "hands": "R",
+      "ppq": 480,
+      "total_ticks": 9600,
+      "meter_map": [
+        {
+          "tick": 0,
+          "numerator": 4,
+          "denominator": 4
+        }
+      ],
+      "tempo_map": [
+        {
+          "tick": 0,
+          "us_per_quarter": 500000
+        }
+      ],
+      "summary": "五个单音、一个 C-E-G 和弦、同一个和弦重复一次、同一个单音重复一次，最后一段带踏板。刚好覆盖等待模式要验的四种情况。",
+      "revisions": [
+        {
+          "id": "r1",
+          "parent": null,
+          "state": "approved",
+          "created": "2026-09-08",
+          "by": "自制素材",
+          "label": "原始版本",
+          "notes": [
+            {
+              "id": "n1",
+              "start_tick": 0,
+              "duration_tick": 480,
+              "pitch": 60,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "n2",
+              "start_tick": 480,
+              "duration_tick": 480,
+              "pitch": 62,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "n3",
+              "start_tick": 960,
+              "duration_tick": 480,
+              "pitch": 64,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "n4",
+              "start_tick": 1440,
+              "duration_tick": 480,
+              "pitch": 65,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "n5",
+              "start_tick": 1920,
+              "duration_tick": 960,
+              "pitch": 67,
+              "velocity": 84,
+              "hand": "R"
+            },
+            {
+              "id": "n6",
+              "start_tick": 2880,
+              "duration_tick": 480,
+              "pitch": 64,
+              "velocity": 78,
+              "hand": "R"
+            },
+            {
+              "id": "n7",
+              "start_tick": 3360,
+              "duration_tick": 480,
+              "pitch": 60,
+              "velocity": 78,
+              "hand": "R"
+            },
+            {
+              "id": "n8",
+              "start_tick": 3840,
+              "duration_tick": 900,
+              "pitch": 60,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "n9",
+              "start_tick": 3840,
+              "duration_tick": 900,
+              "pitch": 64,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "n10",
+              "start_tick": 3840,
+              "duration_tick": 900,
+              "pitch": 67,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "n11",
+              "start_tick": 4800,
+              "duration_tick": 900,
+              "pitch": 60,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "n12",
+              "start_tick": 4800,
+              "duration_tick": 900,
+              "pitch": 64,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "n13",
+              "start_tick": 4800,
+              "duration_tick": 900,
+              "pitch": 67,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "n14",
+              "start_tick": 5760,
+              "duration_tick": 480,
+              "pitch": 67,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "n15",
+              "start_tick": 6240,
+              "duration_tick": 480,
+              "pitch": 67,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "n16",
+              "start_tick": 7680,
+              "duration_tick": 1920,
+              "pitch": 60,
+              "velocity": 76,
+              "hand": "R"
+            }
+          ],
+          "pedal": [
+            {
+              "tick": 7680,
+              "cc": 64,
+              "value": 127
+            },
+            {
+              "tick": 9600,
+              "cc": 64,
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "edit_demo": {
+        "note_id": "n3",
+        "field": "pitch",
+        "to": 65,
+        "reason": "演示用：把第三个音 E4 改成 F4，时值与其他音都不动。",
+        "uncertainty": "这是原型内置的示例改动，不是模型给出的建议。"
+      }
+    },
+    {
+      "id": "etude-hands",
+      "title": "双手交替短练习",
+      "composer": "本项目自制",
+      "arranger": "本项目自制",
+      "source": "本原型自制教学短段",
+      "license": "自制素材，可自由用于本项目测试",
+      "difficulty": "入门",
+      "hands": "both",
+      "ppq": 480,
+      "total_ticks": 7680,
+      "meter_map": [
+        {
+          "tick": 0,
+          "numerator": 4,
+          "denominator": 4
+        }
+      ],
+      "tempo_map": [
+        {
+          "tick": 0,
+          "us_per_quarter": 600000
+        }
+      ],
+      "summary": "右手旋律与左手低音交替，用来演示分手练习。左右手是人工标注的，不是从轨道号推出来的。",
+      "revisions": [
+        {
+          "id": "r1",
+          "parent": null,
+          "state": "approved",
+          "created": "2026-09-08",
+          "by": "自制素材",
+          "label": "原始版本",
+          "notes": [
+            {
+              "id": "h1",
+              "start_tick": 0,
+              "duration_tick": 960,
+              "pitch": 48,
+              "velocity": 70,
+              "hand": "L"
+            },
+            {
+              "id": "h2",
+              "start_tick": 0,
+              "duration_tick": 480,
+              "pitch": 64,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "h3",
+              "start_tick": 480,
+              "duration_tick": 480,
+              "pitch": 65,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "h4",
+              "start_tick": 960,
+              "duration_tick": 960,
+              "pitch": 55,
+              "velocity": 70,
+              "hand": "L"
+            },
+            {
+              "id": "h5",
+              "start_tick": 960,
+              "duration_tick": 480,
+              "pitch": 67,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "h6",
+              "start_tick": 1440,
+              "duration_tick": 480,
+              "pitch": 65,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "h7",
+              "start_tick": 1920,
+              "duration_tick": 960,
+              "pitch": 48,
+              "velocity": 70,
+              "hand": "L"
+            },
+            {
+              "id": "h8",
+              "start_tick": 1920,
+              "duration_tick": 960,
+              "pitch": 64,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "h9",
+              "start_tick": 2880,
+              "duration_tick": 960,
+              "pitch": 55,
+              "velocity": 70,
+              "hand": "L"
+            },
+            {
+              "id": "h10",
+              "start_tick": 2880,
+              "duration_tick": 960,
+              "pitch": 60,
+              "velocity": 82,
+              "hand": "R"
+            },
+            {
+              "id": "h11",
+              "start_tick": 3840,
+              "duration_tick": 1920,
+              "pitch": 43,
+              "velocity": 68,
+              "hand": "L"
+            },
+            {
+              "id": "h12",
+              "start_tick": 3840,
+              "duration_tick": 480,
+              "pitch": 62,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "h13",
+              "start_tick": 4320,
+              "duration_tick": 480,
+              "pitch": 64,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "h14",
+              "start_tick": 4800,
+              "duration_tick": 960,
+              "pitch": 65,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "h15",
+              "start_tick": 5760,
+              "duration_tick": 1920,
+              "pitch": 48,
+              "velocity": 70,
+              "hand": "L"
+            },
+            {
+              "id": "h16",
+              "start_tick": 5760,
+              "duration_tick": 1920,
+              "pitch": 60,
+              "velocity": 80,
+              "hand": "R"
+            }
+          ],
+          "pedal": []
+        }
+      ],
+      "edit_demo": {
+        "note_id": "h13",
+        "field": "pitch",
+        "to": 65,
+        "reason": "演示用：右手第二小节的 E4 改成 F4。",
+        "uncertainty": "原型内置示例，不是模型建议。"
+      }
+    },
+    {
+      "id": "etude-keys",
+      "title": "认键练习：跨八度找音",
+      "composer": "本项目自制",
+      "arranger": "本项目自制",
+      "source": "本原型自制教学短段",
+      "license": "自制素材，可自由用于本项目测试",
+      "difficulty": "入门",
+      "hands": "R",
+      "ppq": 480,
+      "total_ticks": 5760,
+      "meter_map": [
+        {
+          "tick": 0,
+          "numerator": 4,
+          "denominator": 4
+        }
+      ],
+      "tempo_map": [
+        {
+          "tick": 0,
+          "us_per_quarter": 700000
+        }
+      ],
+      "summary": "散布在不同八度的单音，含黑键，用来演示认键与音名显示。",
+      "revisions": [
+        {
+          "id": "r1",
+          "parent": null,
+          "state": "approved",
+          "created": "2026-09-08",
+          "by": "自制素材",
+          "label": "原始版本",
+          "notes": [
+            {
+              "id": "k1",
+              "start_tick": 0,
+              "duration_tick": 720,
+              "pitch": 60,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "k2",
+              "start_tick": 960,
+              "duration_tick": 720,
+              "pitch": 72,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "k3",
+              "start_tick": 1920,
+              "duration_tick": 720,
+              "pitch": 66,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "k4",
+              "start_tick": 2880,
+              "duration_tick": 720,
+              "pitch": 57,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "k5",
+              "start_tick": 3840,
+              "duration_tick": 720,
+              "pitch": 46,
+              "velocity": 80,
+              "hand": "L"
+            },
+            {
+              "id": "k6",
+              "start_tick": 4800,
+              "duration_tick": 720,
+              "pitch": 74,
+              "velocity": 80,
+              "hand": "R"
+            }
+          ],
+          "pedal": []
+        }
+      ],
+      "edit_demo": {
+        "note_id": "k3",
+        "field": "pitch",
+        "to": 67,
+        "reason": "演示用：把 F#4 改成 G4。",
+        "uncertainty": "原型内置示例，不是模型建议。"
+      }
+    },
+    {
+      "id": "import-unlabeled",
+      "title": "导入样例：尚未标注左右手",
+      "composer": "本项目自制",
+      "arranger": "本项目自制",
+      "source": "本原型自制教学短段",
+      "license": "自制素材，可自由用于本项目测试",
+      "difficulty": "入门",
+      "hands": "unknown",
+      "ppq": 480,
+      "total_ticks": 3840,
+      "meter_map": [
+        {
+          "tick": 0,
+          "numerator": 4,
+          "denominator": 4
+        }
+      ],
+      "tempo_map": [
+        {
+          "tick": 0,
+          "us_per_quarter": 500000
+        },
+        {
+          "tick": 960,
+          "us_per_quarter": 1000000
+        }
+      ],
+      "summary": "模拟后端 midi-preview-v1 刚导入的状态：hand 恒为 unknown，人工标注之前分手练习没有任何目标。曲中第 3 拍变速，用来验证音长换算。",
+      "revisions": [
+        {
+          "id": "r1",
+          "parent": null,
+          "state": "review_required",
+          "created": "2026-09-08",
+          "by": "模拟导入",
+          "label": "导入草稿（待人工校对）",
+          "notes": [
+            {
+              "id": "x1",
+              "start_tick": 0,
+              "duration_tick": 480,
+              "pitch": 60,
+              "velocity": 80,
+              "hand": "unknown"
+            },
+            {
+              "id": "x2",
+              "start_tick": 480,
+              "duration_tick": 480,
+              "pitch": 64,
+              "velocity": 80,
+              "hand": "unknown"
+            },
+            {
+              "id": "x3",
+              "start_tick": 960,
+              "duration_tick": 480,
+              "pitch": 67,
+              "velocity": 80,
+              "hand": "unknown"
+            },
+            {
+              "id": "x4",
+              "start_tick": 1920,
+              "duration_tick": 960,
+              "pitch": 72,
+              "velocity": 80,
+              "hand": "unknown"
+            }
+          ],
+          "pedal": []
+        }
+      ],
+      "edit_demo": {
+        "note_id": "x2",
+        "field": "pitch",
+        "to": 65,
+        "reason": "演示用：把 E4 改成 F4。",
+        "uncertainty": "原型内置示例，不是模型建议。"
+      }
+    },
+    {
+      "id": "etude-tempo-shift",
+      "title": "变速短段（480 tick 处由 120 转 60 BPM）",
+      "composer": "本项目自制",
+      "arranger": "本项目自制",
+      "source": "本原型自制教学短段",
+      "license": "自制素材，仅用于本项目演示",
+      "difficulty": "入门",
+      "hands": "both",
+      "ppq": 480,
+      "total_ticks": 1920,
+      "meter_map": [
+        {
+          "tick": 0,
+          "numerator": 4,
+          "denominator": 4
+        }
+      ],
+      "tempo_map": [
+        {
+          "tick": 0,
+          "us_per_quarter": 500000
+        },
+        {
+          "tick": 480,
+          "us_per_quarter": 1000000
+        }
+      ],
+      "summary": "专门用来验证跨变速换算的短段：PPQ 480，tick 0 起是 120 BPM，tick 480 起变成 60 BPM，所以 tick 960 落在 1.5 秒。第二个音 n2 跨过变速点（start 240、时长 480 tick），实际时长必须按 T(720)−T(240)=0.75 秒算，不能按“480 tick 恒定像素速度”糊过去。",
+      "revisions": [
+        {
+          "id": "r1",
+          "parent": null,
+          "state": "approved",
+          "created": "2026-09-09",
+          "by": "本项目自制",
+          "label": "初版",
+          "notes": [
+            {
+              "id": "t1",
+              "start_tick": 0,
+              "duration_tick": 240,
+              "pitch": 60,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "t2",
+              "start_tick": 240,
+              "duration_tick": 480,
+              "pitch": 64,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "t3",
+              "start_tick": 480,
+              "duration_tick": 240,
+              "pitch": 67,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "t4",
+              "start_tick": 960,
+              "duration_tick": 480,
+              "pitch": 72,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "t5",
+              "start_tick": 0,
+              "duration_tick": 480,
+              "pitch": 48,
+              "velocity": 80,
+              "hand": "L"
+            },
+            {
+              "id": "t6",
+              "start_tick": 960,
+              "duration_tick": 480,
+              "pitch": 55,
+              "velocity": 80,
+              "hand": "L"
+            },
+            {
+              "id": "t7",
+              "start_tick": 1440,
+              "duration_tick": 480,
+              "pitch": 60,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "t8",
+              "start_tick": 1440,
+              "duration_tick": 480,
+              "pitch": 64,
+              "velocity": 80,
+              "hand": "R"
+            },
+            {
+              "id": "t9",
+              "start_tick": 1440,
+              "duration_tick": 480,
+              "pitch": 67,
+              "velocity": 80,
+              "hand": "R"
+            }
+          ],
+          "pedal": []
+        }
+      ],
+      "edit_demo": {
+        "note_id": "t3",
+        "field": "pitch",
+        "to": 69,
+        "reason": "演示用：把 G4 改成 A4。",
+        "uncertainty": "原谱未知，这只是演示，不是模型建议。"
+      }
+    }
+  ],
+  "recent_practice": [
+    {
+      "score_id": "etude-c5",
+      "revision_id": "r1",
+      "mode": "wait",
+      "hand": "R",
+      "loop": "第 3 小节（和弦段）",
+      "when": "示例记录 · 不是真实练习历史",
+      "note": "F1 不保存任何练习数据，这一条是 fixture 里的固定示例。"
+    }
+  ],
+  "lessons": [
+    {
+      "id": "l-find-c4",
+      "group": "认键",
+      "title": "找到中央 C",
+      "goal": "在 88 键里找到 MIDI 60。",
+      "task": {
+        "type": "find-key",
+        "targets": [
+          60
+        ],
+        "hint": "C4 = MIDI 60。有些设备把它叫 C3，那只是音名显示，不改 MIDI 号。"
+      }
+    },
+    {
+      "id": "l-octave",
+      "group": "认键",
+      "title": "高一个八度",
+      "goal": "从中央 C 往上找 C5。",
+      "task": {
+        "type": "find-key",
+        "targets": [
+          72
+        ],
+        "hint": "一个八度是 12 个半音，60 + 12 = 72。"
+      }
+    },
+    {
+      "id": "l-chord-c",
+      "group": "和弦",
+      "title": "C 大三和弦",
+      "goal": "同时按下 C4、E4、G4。",
+      "task": {
+        "type": "chord",
+        "targets": [
+          60,
+          64,
+          67
+        ],
+        "hint": "三个键一起按叫和弦（这里是 C 大三和弦）。它不是「一个调」——调是整首曲子的调性语境，和弦是同时发声的一组音。"
+      }
+    },
+    {
+      "id": "l-hands",
+      "group": "分手",
+      "title": "先只练右手",
+      "goal": "把左手静音，只判定右手目标。",
+      "task": {
+        "type": "hand-select",
+        "score_id": "etude-hands",
+        "hand": "R",
+        "hint": "左右手是人工标注，不是轨道号自动推断。"
+      }
+    },
+    {
+      "id": "l-duration",
+      "group": "时值",
+      "title": "四分音符与八分音符",
+      "goal": "看清 piano roll 上音符长度的区别。",
+      "task": {
+        "type": "inspect",
+        "score_id": "etude-c5",
+        "hint": "长度是 duration_tick，不是画面宽度。缩放只改画面。"
+      }
+    },
+    {
+      "id": "l-pedal",
+      "group": "踏板",
+      "title": "弹下 → 踩下 → 松键 → 抬踏板",
+      "goal": "按顺序完成四步，理解延音踏板保持的是声音，不是手指。（本原型不发声）",
+      "task": {
+        "type": "pedal-sequence",
+        "steps": [
+          "按下 C4",
+          "踩下踏板（CC64 ≥ 64）",
+          "松开 C4",
+          "抬起踏板"
+        ],
+        "hint": "踏板让声音继续，但目标音仍然必须由手指重新按下。踏板不能代替按键。注意：本原型只演示这四步操作，没有合成踏板延音，全程不会有声音——不要把\"听不到\"当成踏板没生效。",
+        "audio": "not_implemented"
+      }
+    }
+  ],
+  "search_demo": {
+    "example_query": "帮我找有何不可钢琴曲",
+    "disclaimer": "以下全部是本原型内置的流程示例。没有发起任何网络请求，没有调用任何模型，也没有找到、下载或获得任何真实曲目的授权。",
+    "steps": [
+      {
+        "id": "s1",
+        "label": "先查你自己的曲库",
+        "detail": "按标题、作者、编曲者在已导入的曲目里匹配。",
+        "result": "0 条命中：本原型里只有 3 个自制教学短段。"
+      },
+      {
+        "id": "s2",
+        "label": "再检索许可明确的来源",
+        "detail": "真实实现里会走白名单连接器，只返回候选来源，不自动下载。",
+        "result": "返回 3 个候选条目（模拟），全部需要人工核查许可。"
+      },
+      {
+        "id": "s3",
+        "label": "许可与可用性判定",
+        "detail": "没有许可证据的来源不入库，付费墙不绕过，登录墙不绕过。",
+        "result": "本次没有可直接使用的合法文件。给出替代方案，不空转也不虚构资源。"
+      }
+    ],
+    "candidates": [
+      {
+        "id": "c1",
+        "label": "候选 A · 双手独奏改编",
+        "hands": "双手独奏",
+        "key": "降 B 大调",
+        "duration": "约 3:40",
+        "license_status": "待核查",
+        "license_note": "模拟条目。本原型没有联网，也没有核实任何权利人。"
+      },
+      {
+        "id": "c2",
+        "label": "候选 B · 右手旋律简化",
+        "hands": "右手为主",
+        "key": "C 大调",
+        "duration": "约 2:10",
+        "license_status": "需购买",
+        "license_note": "模拟条目。付费墙不绕过。"
+      },
+      {
+        "id": "c3",
+        "label": "候选 C · 来源不明的用户上传",
+        "hands": "未知",
+        "key": "未知",
+        "duration": "未知",
+        "license_status": "无授权证据",
+        "license_note": "模拟条目。来源不明的文件不入库。"
+      }
+    ],
+    "alternatives": [
+      "上传你已购买或已获授权的 MIDI（F1 未接通解析，只有入口）",
+      "先用自制的《C 大调五音与和弦短练习》做同难度替代",
+      "记下来源链接与失败原因，等许可核实后再入库"
+    ]
+  },
+  "import_channels": [
+    {
+      "id": "midi",
+      "label": "MIDI 文件",
+      "status": "未接通",
+      "detail": "F1 不读取文件内容，也不上传。选择文件后只显示文件名，不会显示导入成功。",
+      "next": "F2 接通后：SMF type 0/1 → 确定性规范化事件 → piano roll 预览 → 人工批准 revision"
+    },
+    {
+      "id": "image",
+      "label": "截图 / 照片",
+      "status": "未接通",
+      "detail": "F1 只展示后续的人工校对流程，不做任何识别。",
+      "next": "标记五线谱/简谱 → 多页排序 → 裁剪旋转 → 低置信逐小节人工确认 → 草稿 revision"
+    },
+    {
+      "id": "audio",
+      "label": "音频 MP3",
+      "status": "暂不支持",
+      "detail": "音频转谱是独立的高不确定性研究项。本阶段不做，也不会把 MP3 当 MIDI 解析。",
+      "next": "另案评估，不混进截图识谱"
+    }
+  ],
+  "maintenance": {
+    "entries": [
+      {
+        "id": "net",
+        "label": "网络与连接",
+        "status": "未接通",
+        "detail": "F1 不发起任何设备请求。"
+      },
+      {
+        "id": "input",
+        "label": "琴输入自检",
+        "status": "未接通",
+        "detail": "需要真实 USB-MIDI 设备，本原型用屏幕键盘模拟输入。"
+      },
+      {
+        "id": "led",
+        "label": "灯位校准",
+        "status": "未接通",
+        "detail": "逐键 note→LED 映射，必须实测，不用公式套。"
+      },
+      {
+        "id": "logs",
+        "label": "设备日志",
+        "status": "未接通",
+        "detail": "维护页在 /admin/ui，是另一个已有的只读页面，本原型不嵌入它。"
+      }
+    ],
+    "mapping_issue": {
+      "question": "「按键映射错」具体是哪一种？",
+      "branches": [
+        {
+          "id": "transpose",
+          "label": "按 C4，屏幕显示 D4",
+          "kind": "输入侧诊断",
+          "explain": "这是输入 transpose / 八度命名 / 琴自身移调设置的问题。先核对琴上的 TRANSPOSE 与 OCTAVE 设置，再看设备端的输入 transpose。",
+          "produces": "设备输入设置诊断结论",
+          "never": "绝不会因此移调你的曲库，也不会改任何 score revision。"
+        },
+        {
+          "id": "led",
+          "label": "屏幕显示 C4 正确，但灯亮在旁边",
+          "kind": "设备 LED 校准",
+          "explain": "这是灯带物理位置与琴键的对应问题，要逐键实测记录 note → LED index 集合，允许一键对多颗灯与单键 override。",
+          "produces": "calibration_revision（只写设备校准，不动曲谱）",
+          "never": "绝不用 MIDI→2*n 这种固定公式，也绝不靠改曲谱来掩盖灯位偏移。"
+        }
+      ]
+    }
+  },
+  "practice_defaults": {
+    "chord_window_ms": 250,
+    "chord_window_note": "F1 未实现：等待模式引擎完全不看时间，只判断\"这一组目标是否都被新按下且仍按住\"。一个很早的音加一个很晚的音在本原型里也会算按齐。250ms 是待实现的教学默认候选值，不是音乐学标准，也不代表现有测试覆盖了同时性窗口。",
+    "rhythm_algorithm": "rhythm-v1-prototype",
+    "rhythm_window_ms": 180,
+    "rhythm_note": "参考反馈，不是客观音乐水平评分。原型用可控模拟时钟，不是真实设备时钟。节奏模式的 ±180ms 窗口是实现了的；等待模式的和弦同时性窗口没有实现。",
+    "speed_options": [
+      0.5,
+      0.75,
+      1
+    ],
+    "chord_window_implemented": false,
+    "loop_window_policy": "边界截断窗口",
+    "loop_window_note": "循环内，靠近 B 的目标其容错窗口被 B 截断：到 B 就必须结算，每个目标每圈恰好结算一次，不会因为回绕而凭空消失，也不会重复计分。过了截断窗口不能再补命中。",
+    "loop_supported_modes": [
+      "wait",
+      "rhythm"
+    ],
+    "loop_unsupported_note": "演示播放/认键/踏板不支持 A–B 循环：它们没有可回绕的目标序列。本轮不为它们新建循环播放能力，只是明确禁用并说明原因。",
+    "seek_implemented": true,
+    "seek_note": "节奏模式 seekMs(ms) 夹到 [起点, 终点]（有循环时夹到 A–B）；等待模式 seekToGroup(index) 夹到目标组范围。两者都会重新进入目标组，手上还按着的目标仍然要先松开再重按，不因为定位就放行。"
+  },
+  "backend_contract_proposal": {
+    "status": "PROPOSAL_NOT_FROZEN",
+    "note": "以下是前端在 F2 之后需要的接口形状提案。后端尚未确认，路径未冻结，F1 前端不调用其中任何一个。",
+    "endpoints": [
+      {
+        "method": "POST",
+        "path": "(待定)/assets",
+        "purpose": "上传 MIDI/图片资产，返回 asset_id 与摘要",
+        "blocking_for": "曲库导入"
+      },
+      {
+        "method": "GET",
+        "path": "(待定)/jobs/{job_id}",
+        "purpose": "解析/识谱作业状态",
+        "blocking_for": "导入进度显示"
+      },
+      {
+        "method": "GET",
+        "path": "(待定)/scores",
+        "purpose": "曲库列表与来源/许可字段",
+        "blocking_for": "曲库页"
+      },
+      {
+        "method": "GET",
+        "path": "(待定)/scores/{id}/revisions/{rev}",
+        "purpose": "取规范化事件、tempo map、稳定 note ID",
+        "blocking_for": "工作台 piano roll"
+      },
+      {
+        "method": "POST",
+        "path": "(待定)/scores/{id}/revisions",
+        "purpose": "基于 base_revision 的乐观锁提交 note patch",
+        "blocking_for": "改谱确认"
+      },
+      {
+        "method": "POST",
+        "path": "(待定)/scores/{id}/approve",
+        "purpose": "人工批准 revision",
+        "blocking_for": "设备下载"
+      },
+      {
+        "method": "POST",
+        "path": "(待定)/practice/sessions",
+        "purpose": "开练习会话，绑定 revision/模式/手别/速度",
+        "blocking_for": "练习模式"
+      },
+      {
+        "method": "GET",
+        "path": "(待定)/practice/sessions/{id}/snapshot",
+        "purpose": "设备权威状态：playing tick、pressed set、pedal、seq",
+        "blocking_for": "回前台恢复"
+      },
+      {
+        "method": "GET",
+        "path": "(待定)/devices/{id}/calibration",
+        "purpose": "逐键 note→LED 映射与 override",
+        "blocking_for": "灯位校准"
+      }
+    ]
+  },
+  "not_implemented": {
+    "chord_simultaneity_window": "等待模式没有任何计时逻辑，250ms 窗口未实现。",
+    "strict_wait_mode": "原来声明过 strict 参数但没有任何分支使用，本轮已从引擎里删除，不留假选项。",
+    "pedal_sustain_audio": "没有合成 CC64 延音，踏板课不发声，只演示操作步骤。",
+    "real_midi_parsing": "F1 不解析文件内容；导入入口只显示文件名并声明未接通。",
+    "device_io": "不连接任何设备，屏幕键盘替代 USB-MIDI 输入。",
+    "loop_for_demo_keys_pedal": "演示/认键/踏板的循环未实现，且已在界面上明确禁用，不显示\"真回绕\"。",
+    "sheet_music_view": "没有五线谱渲染，瀑布流和编辑 piano roll 都不是乐谱视图。",
+    "finger_hints": "没有指法提示：本原型不判断你用了哪根手指，也没有人工标注的指法数据。",
+    "accompaniment": "没有\"未选手自动伴奏\"：不练的那只手不会被播放出来。",
+    "real_ai_proposal": "AI 调参区只回放 fixture 里写死的模拟提案，不调用任何模型。"
+  },
+  "stage_defaults": {
+    "lead_ms": 3000,
+    "trail_ms": 400,
+    "white_key_px": 46,
+    "black_key_px": 30,
+    "key_geometry_note": "黑键 30px 是琴键几何例外，不是通用触区：相邻黑键中心只隔一个白键宽，再宽就会互相压住。补偿在高度上（黑键 92px、白键 148px，白键下方留 56px 完全不被遮挡）。除琴键外的所有控件仍按 44×44。",
+    "cursor_sources": {
+      "rhythm": "engine.state.timeMs —— 由 startRhythmTimer 每 100ms 推进的模拟时钟",
+      "wait": "当前目标组的 start_tick 经 tempo map + 倍率换算 —— 引擎不前进，画面就不前进",
+      "demo": "演示播放自己的墙钟（Date.now 差值）—— 它不是练习引擎，不参与判定"
+    },
+    "interpolation_note": "requestAnimationFrame 只负责画，不是第二个走谱时钟：引擎没在走时一毫秒都不补，最多补一个引擎 tick 的间隔（100ms），且绝不越过循环 B 点或总时长。",
+    "render_note": "只构建可视窗口内的音条，并复用已有节点；不每帧重建整首曲子。",
+    "seek_policy": "定位是跳转，不是演奏：跳过去的目标既不算命中也不算漏音，单独记 skipped；定位之后本轮计数从 0 重新开始，summary 里 seeked=true，不冒充完整一遍的成绩。"
+  }
+}
