@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import pytest
-from app.quality_service import QualityService, QualityError
+from app.quality_service import QualityService, QualityError, CONTROL_LEASE_S
 
 
 def test_device_interruption_ends_even_browser_renewed_session(tmp_path):
@@ -39,7 +39,7 @@ def test_bounded_renewal_gap_keeps_acknowledged_session_then_expires(tmp_path):
     for tick in range(1, 241):
         clock[0] = 100.0 + tick * 0.5
         # Simulate one lost browser request and a 1.2s abort budget: recovery
-        # remains inside the original 3s lease, with device sync still alive.
+        # remains inside the control lease, with device sync still alive.
         if tick % 20 not in (1, 2, 3):
             service.command('alice', device, 'controller',
                 {'action': 'renew', 'session_id': session})
@@ -47,14 +47,14 @@ def test_bounded_renewal_gap_keeps_acknowledged_session_then_expires(tmp_path):
         if tick > 1:
             snapshot.update(session_id=session, active=True, ack_id=command['id'], ack_status='executed')
         reply = service.sync(device, snapshot)
-        assert reply['session_id'] == session and 0 < reply['lease_ms'] <= 3000
+        assert reply['session_id'] == session and 0 < reply['lease_ms'] <= CONTROL_LEASE_S * 1000
         if tick == 1:
             assert reply['command']['id'] == command['id']
         else:
             assert reply['command'] is None
             assert service.status('alice', device, 'controller')['device_confirmed']
     # An actual lost browser is not hidden by this recovery: no resurrection.
-    clock[0] += 3.0
+    clock[0] += CONTROL_LEASE_S
     snapshot = dict(snapshot, snapshot_sequence=snapshot['snapshot_sequence'] + 1)
     reply = service.sync(device, snapshot)
     assert reply['lease_ms'] == 0 and reply['session_id'] == ''

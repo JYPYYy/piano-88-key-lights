@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--host', default='arm-free')
-    parser.add_argument('--suite', choices=['core', 'command', 'follow', 'handoff'], default='core')
+    parser.add_argument('--suite', choices=['core', 'command', 'follow', 'handoff', 'lights', 'calibration', 'lease'], default='core')
     args = parser.parse_args()
     ssh = next((str(p) for p in (Path('C:/Windows/Sysnative/OpenSSH/ssh.exe'),
                                 Path('C:/Windows/System32/OpenSSH/ssh.exe')) if p.exists()), 'ssh')
@@ -22,7 +22,8 @@ def main():
                 if path.is_file() and path.suffix in ('.c', '.h'):
                     archive.add(path, arcname=path.relative_to(ROOT))
         for name in ('test_quality_command_host.py', 'test_piano_follow_integration.py',
-                     'test_practice_score_handoff.py'):
+                     'test_practice_score_handoff.py', 'test_piano_lights_host.py',
+                     'test_piano_calibration_host.py'):
             path = ROOT / 'scripts' / name
             if path.exists():
                 archive.add(path, arcname=path.relative_to(ROOT))
@@ -45,6 +46,21 @@ def main():
                    '--cjson /home/opc/piano-build/esp-idf/components/json/cJSON')
     elif args.suite == 'follow':
         command = 'python3 scripts/test_piano_follow_integration.py'
+    elif args.suite == 'lease':
+        # 一串同步超时不能吃掉会话；并反证：去掉宽限（=0）这套必须红。
+        command = ('cd firmware/experimental; '
+                   'gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I. '
+                   '../tests/quality_network_lease_host.c quality_check.c practice_input_sequence.c '
+                   'piano_key_mapping.c -lm -o lease; ./lease; '
+                   'gcc -std=c11 -Wall -Wextra -Werror -I. -DQUALITY_NETWORK_GRACE_US=0 '
+                   '../tests/quality_network_lease_host.c quality_check.c practice_input_sequence.c '
+                   'piano_key_mapping.c -lm -o lease_nograce; '
+                   'if (./lease_nograce) >/dev/null 2>&1; then echo "FAIL: burst test passes without grace"; exit 1; '
+                   'else echo "counter-check: without grace the burst test fails as expected"; fi')
+    elif args.suite == 'lights':
+        command = 'python3 scripts/test_piano_lights_host.py'
+    elif args.suite == 'calibration':
+        command = 'python3 scripts/test_piano_calibration_host.py'
     else:
         command = 'python3 scripts/test_practice_score_handoff.py'
     result = subprocess.run([ssh, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10',

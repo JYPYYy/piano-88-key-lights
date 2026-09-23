@@ -27,7 +27,7 @@
 #define QUALITY_LINK_STACK       8192
 #define QUALITY_LINK_PRIO        4
 #define QUALITY_LINK_BUSY_MS     500    // 有会话时约每秒两次，够浏览器看到按键反馈
-#define QUALITY_LINK_IDLE_MS     500    // 开始命令只有3秒有效期，空闲同步也要留出网络往返余量
+#define QUALITY_LINK_IDLE_MS     500    // 开始命令在服务器排队最多 10 秒（与宽限一致），空闲也勤同步，尽快取走
 #define QUALITY_LINK_OFFLINE_MS  5000
 
 static const char *TAG = "quality_link";
@@ -49,7 +49,7 @@ static uint64_t s_sync_complained_at;     // 上一次抱怨的时间，避免�
 static uint32_t s_sync_failures;          // 连续同步失败次数，成功即清零
 static uint32_t s_sync_fail_total;        // 从上电起累计失败次数，只增不减
 static int      s_sync_last_status;       // 上一次失败的状态码，没在失败时为 0
-static uint64_t s_lease_until_us;         // 本机时间基准，通道卡死时租约照样自然到期
+static quality_network_lease_t s_lease;   // 本机时间基准；通道卡死时最迟在宽限末尾自然到期
 static char s_boot_id[17];
 static char s_session_id[QUALITY_LINK_SESSION_MAX];
 static bool s_started;
@@ -115,7 +115,7 @@ bool quality_link_take(quality_link_command_t *command, uint32_t *lease_ms)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     now = (uint64_t)esp_timer_get_time();
     // 停止命令与同一响应的零租约必须一起交给输入任务。
-    *lease_ms = s_lease_until_us > now ? (uint32_t)((s_lease_until_us - now) / 1000ULL) : 0;
+    *lease_ms = quality_network_remaining_ms(&s_lease, now);
     if (s_pending_valid)
     {
         *command = s_pending;
@@ -162,18 +162,16 @@ static bool sync_should_complain(int status, int previous)
 
 uint32_t quality_link_lease_ms(void)
 {
-    uint64_t now;
-    uint64_t until;
+    uint32_t remaining;
 
     if (s_lock == NULL)
     {
         return 0;
     }
-    now = (uint64_t)esp_timer_get_time();
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    until = s_lease_until_us;
+    remaining = quality_network_remaining_ms(&s_lease, (uint64_t)esp_timer_get_time());
     xSemaphoreGive(s_lock);
-    return until > now ? (uint32_t)((until - now) / 1000ULL) : 0;
+    return remaining;
 }
 
 // 只追加固定字段与整数，不为每条事件分配 cJSON 节点；不足时绝不发送半截报文。
@@ -277,6 +275,7 @@ static void quality_link_apply(const char *response, uint64_t request_at)
     quality_link_command_t parsed;
     bool valid = false;
     uint32_t lease_ms = 0;
+    uint64_t deadline;
     unsigned i;
 
     root = cJSON_Parse(response);
@@ -320,6 +319,18 @@ static void quality_link_apply(const char *response, uint64_t request_at)
                 {
                     parsed.action = QUALITY_LINK_MODE;
                 }
+                else if (strcmp(item->valuestring, "brightness") == 0)
+                {
+                    parsed.action = QUALITY_LINK_BRIGHTNESS;
+                }
+                else if (strcmp(item->valuestring, "calibration_preview") == 0)
+                {
+                    parsed.action = QUALITY_LINK_CALIBRATION_PREVIEW;
+                }
+                else if (strcmp(item->valuestring, "calibration_restore") == 0)
+                {
+                    parsed.action = QUALITY_LINK_CALIBRATION_RESTORE;
+                }
                 else if (strcmp(item->valuestring, "calibrate") == 0)
                 {
                     parsed.action = QUALITY_LINK_CALIBRATE;
@@ -333,6 +344,16 @@ static void quality_link_apply(const char *response, uint64_t request_at)
     }
     if (valid)
     {
+        item = cJSON_GetObjectItem(command, "local_test");
+        if (item != NULL && (!cJSON_IsBool(item) || parsed.action != QUALITY_LINK_START)) goto invalid;
+        parsed.local_test = cJSON_IsTrue(item);
+        if (parsed.action == QUALITY_LINK_BRIGHTNESS)
+        {
+            item = cJSON_GetObjectItem(command, "brightness");
+            if (!cJSON_IsNumber(item) || !(item->valuedouble >= 0 && item->valuedouble <= QUALITY_MAX_LEVEL) ||
+                item->valuedouble != (double)(uint8_t)item->valuedouble) goto invalid;
+            parsed.brightness = (uint8_t)item->valuedouble;
+        }
         item = cJSON_GetObjectItem(command, "mode");
         parsed.mode = quality_mode_from_name(cJSON_IsString(item) ? item->valuestring : NULL);
         item = cJSON_GetObjectItem(command, "color");
@@ -348,7 +369,7 @@ static void quality_link_apply(const char *response, uint64_t request_at)
                                channel->valuedouble <= QUALITY_MAX_LEVEL)
                               ? (uint8_t)channel->valuedouble : 0;
         }
-        if (parsed.action == QUALITY_LINK_CALIBRATE)
+        if (parsed.action == QUALITY_LINK_CALIBRATE || parsed.action == QUALITY_LINK_CALIBRATION_PREVIEW)
         {
             cJSON *calibration = cJSON_GetObjectItem(command, "calibration");
             cJSON *anchors = cJSON_GetObjectItem(calibration, "anchors");
@@ -397,11 +418,22 @@ static void quality_link_apply(const char *response, uint64_t request_at)
             (!lease_ms || strcmp(parsed.session_id, session->valuestring) != 0)) goto invalid;
     }
     parsed.deadline_us = request_at + (uint64_t)lease_ms * 1000ULL;
+    if (valid && parsed.action != QUALITY_LINK_STOP)
+    {
+        item = cJSON_GetObjectItem(command, "deadline_ms");
+        if (item != NULL)
+        {
+            if (!cJSON_IsNumber(item) || !(item->valuedouble >= 0 && item->valuedouble <= 3000) ||
+                item->valuedouble != (double)(uint32_t)item->valuedouble) goto invalid;
+            deadline = request_at + (uint64_t)item->valuedouble * 1000ULL;
+            if (deadline < parsed.deadline_us) parsed.deadline_us = deadline;
+        }
+    }
     if (valid && parsed.action != QUALITY_LINK_STOP &&
         (uint64_t)esp_timer_get_time() >= parsed.deadline_us) valid = false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_pending_valid = false;
-    s_lease_until_us = lease_ms > 0 ? parsed.deadline_us : 0;
+    quality_network_grant(&s_lease, request_at, lease_ms);
     if (cJSON_IsString(session))
     {
         snprintf(s_session_id, sizeof(s_session_id), "%s", session->valuestring);
@@ -420,7 +452,7 @@ static void quality_link_apply(const char *response, uint64_t request_at)
     return;
 invalid:
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_lease_until_us = 0;
+    quality_network_revoke(&s_lease);
     s_pending_valid = false;
     xSemaphoreGive(s_lock);
     cJSON_Delete(root);
@@ -470,9 +502,9 @@ static void quality_link_task(void *arg)
                 else
                 {
                     xSemaphoreTake(s_lock, portMAX_DELAY);
-                    // 瞬态同步失败只保留原截止时间，不续租；拒绝或到期立即撤销。
-                    s_lease_until_us = quality_network_failure_deadline(
-                        s_lease_until_us, (uint64_t)esp_timer_get_time(), status);
+                    // 瞬态失败不续租，租约靠上一次成功联系的宽限撑过一串超时；
+                    // 拒绝或宽限到期立即撤销。
+                    quality_network_failure(&s_lease, (uint64_t)esp_timer_get_time(), status);
                     s_pending_valid = false;
                     xSemaphoreGive(s_lock);
                     if (s_sync_failures < UINT32_MAX) s_sync_failures++;
@@ -481,8 +513,8 @@ static void quality_link_task(void *arg)
                     if (sync_should_complain(status, previous))
                     {
                         ESP_LOGW(TAG, "!!! 质检同步失败 status=%d 连续 %" PRIu32
-                                 " 次，未续租，本次不下发灯命令",
-                                 status, s_sync_failures);
+                                 " 次，未续租，宽限剩 %lu ms，本次不下发灯命令",
+                                 status, s_sync_failures, (unsigned long)quality_link_lease_ms());
                     }
                 }
                 elapsed_us = (uint64_t)esp_timer_get_time() - request_at;

@@ -15,9 +15,21 @@ const VISUAL = {direction: '高低音方向', all_on: '全部点亮', all_off: '
 const ACK = {queued: '等待设备取走', executed: '设备已执行；实体效果待人工确认',
   rejected: '设备拒绝执行', expired: '命令已过期，设备未执行'};
 const RENEW_MS = 500;
-// 续租必须落在 3 秒租约内。单次请求卡住就放弃，让下一个 500ms 周期重发；
+// 续租必须落在租约宽限内。单次请求卡住就放弃，让下一个 500ms 周期重发；
 // 否则一次慢请求就会把整段租约耗光，质检被判中断。
 const RENEW_TIMEOUT_MS = 1200;
+const COMMAND_TIMEOUT_MS = 5000;
+// 浏览器控制租约的宽限秒数，只用于这一页的提示文案；真正生效的宽限由服务端
+// server/app/quality_service.py 的 CONTROL_LEASE_S 决定（续租回执里的 lease_ms）。
+// 手机和琴常在同一条差 Wi-Fi 上：这个数、服务端 CONTROL_LEASE_S、固件
+// QUALITY_NETWORK_GRACE_US（firmware/experimental/quality_network_lease.h）三处必须
+// 相等，浏览器这条线的续租超时串才不会比设备先掉线。导出仅供测试核对本页文案
+// 与服务端数值一致，不是页面据此自行判断掉线——掉线判定始终来自服务端回执。
+export const CONTROL_LEASE_S = 10;
+// 与 QualityService.LOCAL_MODES 一致；本地start由设备直接开始低亮echo及60秒计时。
+const LOCAL_MODES = new Set(['off', 'echo', 'scan', 'key_scan', 'locate', 'breath']);
+const BRIGHTNESS_INTERVAL_MS = 150;
+const LOCAL_DURATION_S = 60;
 
 // The stylesheet is only fetched for signed-in operators, so it stays out of
 // the anonymous login page's asset whitelist.
@@ -36,6 +48,18 @@ export function mountQuality(root, client, options = {}) {
   stylesheet();
   let source = null, timer = null, device = '', current = null, busy = false, disposed = false;
   let session = null, renewing = false;
+  let localRequested = false;
+  let brightnessTimer = null, pendingBrightness = null;
+  function clearBrightness() {
+    clearTimeout(brightnessTimer);
+    brightnessTimer = null;
+    pendingBrightness = null;
+  }
+  let commandEpoch = 0;
+  const isLocal = () => localRequested || (current?.snapshot?.local_test === true && current?.snapshot?.active === true);
+  // 起算依据是设备确认的本地active状态，不是网页发过mode或剩余时间大于零。
+  const localStarted = () => current?.device_confirmed === true &&
+    current?.snapshot?.local_test === true && current?.snapshot?.active === true;
   const play = options.play || null;
   // 指派 → 取控制权 → 开跟弹，每一步都等设备状态真的到位再走下一步，不靠延时猜。
   let playStage = play ? 'assign' : 'done';
@@ -62,8 +86,8 @@ export function mountQuality(root, client, options = {}) {
     const parts = [];
     if (renews) parts.push(`${renews} 次续租超时`);
     if (expired) parts.push(`${expired} 条命令没送到就过期`);
-    $('qc-link').textContent = `链路不稳 · 近一分钟 ${parts.join('、')}` +
-      '；灯不亮多半不是页面的问题，等信号稳一点再试';
+    $('qc-link').textContent = `通信待核查 · 近一分钟 ${parts.join('、')}` +
+      '；原因未确定，请结合设备回执、连接状态和设备日志检查';
     $('qc-link').className = 'qc-bad';
   }
   // While the event stream is down the last state is only history: the device
@@ -74,7 +98,7 @@ export function mountQuality(root, client, options = {}) {
   let observationBoot = null, observationStarted = null;
   const events = [];
   let lastCommand = '', lastCondition = '';
-  const actionName = action => ({start: '开始质检', stop: '停止并全灭', mode: '切换灯模式', calibrate: '校准并保存到设备', renew: '续租'}[action] || action);
+  const actionName = action => ({start: '开始质检', stop: '停止并全灭', mode: '切换灯模式', calibrate: '校准并保存到设备', calibration_preview: '临时预览校准（不保存）', calibration_restore: '恢复原校准', renew: '续租'}[action] || action);
   function record(text) {
     events.unshift(`${new Date().toLocaleTimeString()} · ${text}`);
     events.length = Math.min(events.length, 30);
@@ -82,14 +106,14 @@ export function mountQuality(root, client, options = {}) {
   }
   root.innerHTML = `<div class="qc-heading"><div><span class="eyebrow">HARDWARE CHECK</span><h1>让每一次按下，都有回应。</h1><p>检查输入、灯带和对应关系。真实设备未连接时，不生成测试结果。</p></div><button id="qc-stop" class="qc-stop" type="button">停止并请求全灭</button></div>
     <div class="qc-connection"><label>测试设备 <select id="qc-device"><option value="">正在读取…</option></select></label><strong id="qc-online">等待设备状态</strong><span id="qc-version">固件 —</span><span id="qc-age">更新 —</span><span id="qc-lease">未持有控制权</span><span id="qc-link">链路正常</span></div>
-    <div class="qc-bind" id="qc-focus" hidden><b id="qc-focus-title">专注跟弹</b><div id="qc-focus-note">正在准备…</div><div id="qc-focus-buttons"></div><small>这一页其余的都是质检工具，跟弹用不到，已经先收起来。</small></div>
+    <div class="qc-bind" id="qc-focus" hidden><b id="qc-focus-title">专注跟弹</b><div id="qc-focus-note">正在准备…</div><div id="qc-focus-buttons"></div><small>高级工具可随时展开或收起；显示布局不会自动开始或停止设备。</small></div>
     <div class="qc-bind" id="qc-bind" hidden><b>发现未绑定设备</b><div id="qc-bind-list"></div><small>只有绑定到当前账号的设备才能质检；绑定前请确认设备编号就是你手上的这台。</small></div>
     <p id="qc-message" role="status" aria-live="polite"></p><p id="qc-phase" role="status" aria-live="polite">尚未开始 · 设备在线后可开始质检</p><details><summary>最近操作与设备反馈（最多30条）</summary><pre id="qc-events" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:inherit;font-size:13px;line-height:1.7"></pre></details>
-    <div class="qc-grid"><section class="qc-card qc-wide" id="qc-step-01"><div class="qc-title"><div><span class="qc-step">01</span><h2>自由演奏 / 88 键输入检查</h2></div><strong id="qc-progress">0 / 88</strong></div><p>依次按下并松开 A0–C8；也可以自由补测。绿色表示完整按放，亮边表示当前按住。</p><div class="qc-key-scroll"><div id="qc-keys" class="qc-keys"></div></div><div class="qc-toolbar"><button id="qc-start" class="primary" type="button">开始自由演奏 / 新质检</button><span id="qc-held">同时按住 —</span><span id="qc-integrity">输入连续性待检测</span><span id="qc-missing"></span></div></section>
+    <div class="qc-grid"><section class="qc-card qc-wide" id="qc-step-01"><div class="qc-title"><div><span class="qc-step">01</span><h2>88 键输入检查</h2></div><strong id="qc-progress">0 / 88</strong></div><p>依次按下并松开 A0–C8；也可以自由补测。绿色表示完整按放，亮边表示当前按住。</p><div class="qc-key-scroll"><div id="qc-keys" class="qc-keys"></div></div><div class="qc-toolbar"><button id="qc-start" class="primary" type="button">开始远程质检</button><button id="qc-local-start" type="button" disabled>开始本地质检 · 60 秒</button><span id="qc-local-status">本地质检需固件明确支持；设备开始后固定运行60秒，切到后台或关闭页面不终止。时间仅供参考，停止以设备回执为准。</span><span id="qc-held">同时按住 —</span><span id="qc-integrity">输入连续性待检测</span><span id="qc-missing"></span></div></section>
     <section class="qc-card" id="qc-step-02"><div class="qc-title"><span class="qc-step">02</span><h2>三个踏板</h2></div><p>每个踏板完整踩下再释放。未收到消息不算通过；消息条数与踩放次数分开统计。</p><div id="qc-pedals" class="qc-pedals"></div></section>
-    <section class="qc-card" id="qc-step-03"><div class="qc-title"><span class="qc-step">03</span><h2>指到某一个键</h2></div><p>点亮你指定的那个键，点完保持不动，方便对着实物看灯位对不对。白键青色 · 黑键紫色。新版按琴键实际横向位置定位，单个目标不借邻键；旧固件可能仍有邻键光晕，先核对固件版本再验位。</p><div id="qc-locate"><label>目标琴键 <select id="qc-target"></select></label><div id="qc-locate-buttons" class="qc-modes"></div><p id="qc-target-status" role="status">尚未发送定位；旧固件需要更新后才能使用。</p><div id="qc-probe-host"></div></div></section><section class="qc-card qc-wide" id="qc-step-04"><div class="qc-title"><span class="qc-step">04</span><h2>灯效与亮度</h2></div><p>176 有效灯 · 新版未校准按白键几何默认 3 灯，已应用校准使用 3/4 灯并按相邻键避让；旧固件可能仍为每键两灯。亮度上限 12/255，不做满功率测试。</p><p id="qc-echo-help">键位验位：开始质检并等设备确认后，点“按键回显 / 键位验位”。按住真实琴键亮对应灯，松开熄灭；新版未校准默认3灯，已应用校准后为3/4灯，相邻键同时按会缩窄避让。建议先选适中亮度，保持页面前台。新版未校准、高音端输入预期：C8→0–2，C4→95–97，A0→173–175（灯号从0开始）；旧双灯映射不同，实际位置请肉眼确认。</p><div class="qc-modes" id="qc-modes"></div><div class="qc-colors" id="qc-colors"></div><label>自选颜色 <input id="qc-color" type="color" value="#ffffff"></label><p id="qc-ack">尚未下发灯命令</p><small>发送成功不等于灯已亮；断线或驱动故障可能保留上一次颜色，必要时断开灯带电源。</small></section><section class="qc-card qc-wide" id="qc-step-05"><div class="qc-title"><span class="qc-step">05</span><h2>灯键对位校准</h2></div><p>灯带和琴键的物理位置可能对不齐，差一个键就会指错。这一步随机点亮一个键、请你按你看到亮的那个，多测几轮量出偏移。弹曲子之前建议先做一次。</p><div id="qc-calibrate-host"></div></section>
+    <section class="qc-card" id="qc-step-03"><div class="qc-title"><span class="qc-step">03</span><h2>指到某一个键</h2></div><p>点亮你指定的那个键，点完保持不动，方便对着实物看灯位对不对。白键青色 · 黑键紫色。新版按琴键实际横向位置定位，单个目标不借邻键；旧固件可能仍有邻键光晕，先核对固件版本再验位。</p><div id="qc-locate"><label>目标琴键 <select id="qc-target"></select></label><div id="qc-locate-buttons" class="qc-modes"></div><p id="qc-target-status" role="status">尚未发送定位；旧固件需要更新后才能使用。</p><div id="qc-probe-host"></div></div></section><section class="qc-card qc-wide" id="qc-step-04"><div class="qc-title"><span class="qc-step">04</span><h2>灯效与亮度</h2></div><p>176 有效灯 · 灯位按设备映射与实际校准动态确定，3/4 灯宽及相邻键避让以设备实际应用为准。亮度上限 12/255，不做满功率测试。</p><p id="qc-echo-help">键位验位：开始质检并等设备确认后，点“按键回显 / 键位验位”。按住真实琴键亮对应灯，松开熄灭；灯宽按3/4灯及实际校准动态处理，相邻键同时按可能缩窄避让。不固定推算每键灯号，实际位置请肉眼确认。普通远程测试需保持页面前台；本地测试由设备自行计时。</p><div class="qc-modes" id="qc-modes"></div><div class="qc-colors" id="qc-brightness"></div><p id="qc-actual-brightness" role="status">设备亮度尚未上报</p><p id="qc-local-remaining" role="status">本地剩余时间尚未上报</p><p id="qc-brightness-help">亮度单独调整，不重启灯效；需固件支持独立亮度命令。</p><details id="qc-color-details"><summary>高级颜色设置</summary><div class="qc-colors" id="qc-colors"></div><label>自选颜色 <input id="qc-color" type="color" value="#ffffff"></label></details><p id="qc-ack">尚未下发灯命令</p><small>发送成功不等于灯已亮；断线或驱动故障可能保留上一次颜色，必要时断开灯带电源。</small></section><section class="qc-card qc-wide" id="qc-step-05"><div class="qc-title"><span class="qc-step">05</span><h2>灯键对位校准</h2></div><p>灯带和琴键的物理位置可能对不齐，差一个键就会指错。这一步随机点亮一个键、请你按你看到亮的那个，多测几轮量出偏移。弹曲子之前建议先做一次。</p><div id="qc-calibrate-host"></div></section>
     <section class="qc-card qc-wide" id="qc-step-06"><div class="qc-title"><span class="qc-step">06</span><h2 id="qc-step-06-title">选曲：这台琴练哪一首</h2></div><p id="qc-step-06-note">指派之后设备会自己把整首取回去，页面不传谱也不判定对错。整首优先：切一段常常正好切断一个还没放开的音，服务器会拒掉并说明原因。</p><div id="qc-practice-host"></div></section><section class="qc-card qc-wide" id="qc-step-07"><div class="qc-title"><span class="qc-step">07</span><h2>肉眼确认与质检记录</h2></div><p>只有看到实体灯的实际效果后再选择“符合”。输入自动检测和人工观察分开保存。</p><div id="qc-visual" class="qc-visual"></div><details><summary>逐键灯位观察记录（按键回显时人工确认）</summary><p>只有你看过实体后才选择符合；这里不按旧版双灯算法猜测灯号，灯位以设备映射及实际校准为准。未剪灯带的尾部112颗应保持熄灭。</p><div id="qc-led-observations" class="qc-visual"></div></details><div class="qc-toolbar"><button id="qc-save" type="button">保存本次结果</button><button id="qc-reports" type="button">读取历史记录</button></div><div id="qc-history"></div></section></div>`;
-  const freePlay = typeof root.prepend === 'function' ? mountFreePlay(root) : null;
+  const freePlay = play && typeof root.prepend === 'function' ? mountFreePlay(root) : null;
   const $ = id => root.querySelector(`#${id}`);
   const message = text => { $('qc-message').textContent = text; };
   function button(text, action, parent) {
@@ -131,7 +155,6 @@ export function mountQuality(root, client, options = {}) {
   }
   let brightness = readLightLevel();
   let color = [0, 12, 12];
-  let locateTargets = [60];
   for (let midi = 21; midi <= 108; midi++) {
     const option = document.createElement('option');
     option.value = String(midi);
@@ -140,12 +163,12 @@ export function mountQuality(root, client, options = {}) {
   }
   $('qc-target').value = '60';
   const locate = notes => {
-    locateTargets = notes;
     return send('mode', {mode: 'locate', color: [12, 12, 12], targets: notes});
   };
   button('点亮所选键', () => locate([Number($('qc-target').value)]), $('qc-locate-buttons'));
   // 校准测量：用现有固定定位逐个点键，记录人实际按到哪个键，量出灯带偏移。
-  const calibration = createCalibrationPanel({container: $('qc-calibrate-host'), locate, noteName});
+  const calibration = createCalibrationPanel({container: $('qc-calibrate-host'), locate, noteName,
+    sendCalibration: (action, extra) => send(action, extra)});
   // 灯位自检：六个键分辨"算法偏了"还是"灯带贴偏了"，走的是同一条固定定位。
   const probe = createStripProbe({container: $('qc-probe-host'), locate});
   // 选曲：MusicClient 成功返回 body、失败抛带 status/code 的异常，面板要的是
@@ -156,6 +179,7 @@ export function mountQuality(root, client, options = {}) {
     // 同一套会话校验、同一条回执。目标不由页面给，由设备按曲子推进。
     startFollow: async () => {
       // 固件不支持就别发：命令会被设备拒掉，而页面已经说了"已请求开始跟弹"。
+      if (isLocal()) return {ok: false, message: '本地质检不支持跟弹，请先停止并开始普通远程会话。'};
       if (current?.snapshot?.supports_follow !== true) {
         return {ok: false, message: '这台琴的固件还不支持跟弹，升级固件之后才能用。'};
       }
@@ -163,7 +187,7 @@ export function mountQuality(root, client, options = {}) {
       await send('mode', {mode: 'follow', color: [12, 12, 12]});
       return before && session
         ? {ok: true}
-        : {ok: false, message: '需要先“开始自由演奏 / 新质检”拿到控制权，再开跟弹。'};
+        : {ok: false, message: '需要先“开始远程质检”拿到控制权，再开跟弹。'};
     },
     request: async (method, path, body) => {
       const options = {};
@@ -189,16 +213,11 @@ export function mountQuality(root, client, options = {}) {
   const extraPanels = [];
   let focused = false;
   let stripPanel = null;      // 灯带物理校准那一张卡，要按固件能力开关
-  // 这一页九张卡、三十几个按钮，绝大多数是一次性的硬件检查。
-  // 平常来这儿的人只要两件事：看琴还连着没有、挑一首开始弹。
-  // 所以**默认就收起来**，不再只在"从曲库带着一首进来"时才收——
-  // 用户说"质检页很乱"，乱的就是把一次性工具当成日常界面摆在眼前。
-  //
-  // mode: 'all'（全展开）/ 'daily'（留输入检查与选曲）/ 'play'（只留跟弹进度）
+  // 默认是硬件质检；校准、报告和选曲按需展开，跟弹入口仍专注曲目。
   function focus(mode) {
     const on = mode !== 'all';
     focused = on;
-    const keep = mode === 'play' ? ['qc-step-06'] : ['qc-step-01', 'qc-step-06'];
+    const keep = mode === 'play' ? ['qc-step-06'] : ['qc-step-01', 'qc-step-02', 'qc-step-03', 'qc-step-04'];
     for (const id of ALL_STEPS) {
       const card = $(id);
       if (card) card.hidden = on && !keep.includes(id);
@@ -210,19 +229,18 @@ export function mountQuality(root, client, options = {}) {
     // 两个"停止"摆在一起只会让人犹豫按哪个；专注跟弹里留说人话的那个。
     $('qc-stop').hidden = mode === 'play';
     practice.focus(mode === 'play');
-    $('qc-focus').hidden = mode === 'all';
+    $('qc-focus').hidden = false;
   }
   function focusNote(text) {
     $('qc-focus-note').textContent = text;
   }
   if (freePlay?.panel) extraPanels.push(freePlay.panel);
   if (!play) {
-    // 平常进来：只留"输入检查"和"选曲"，其余一次性工具收起来。
-    $('qc-focus-title').textContent = '常用两步：看琴连着没有、挑一首开始弹';
-    focusNote('其余都是一次性的硬件检查——校准、逐灯扫描、踏板、灯效、质检记录，' +
-              '平常用不到。要用点下面那个按钮。');
+    $('qc-focus-title').textContent = '硬件质检：连接 → 按键回显 → 定位 / 扫描';
+    focusNote('常用检查直接操作；校准、选曲与质检报告在高级工具中，颜色可单独展开。');
     focus('daily');
     button('显示全部质检工具', () => focus('all'), $('qc-focus-buttons'));
+    button('收起高级工具', () => focus('daily'), $('qc-focus-buttons'));
   }
   if (play) {
     $('qc-focus-title').textContent = '专注跟弹 · ' + (play.title || '未命名曲谱');
@@ -244,6 +262,7 @@ export function mountQuality(root, client, options = {}) {
       send('stop');
     }, $('qc-focus-buttons'));
     button('显示全部质检工具', () => focus('all'), $('qc-focus-buttons'));
+    button('返回专注跟弹', () => focus('play'), $('qc-focus-buttons'));
   }
   // 从头再来发出去之后，以设备怎么回为准，不替它宣布。它拒绝时会连跟弹一起退出，
   // 那必须说出来——否则人以为重来了，其实灯已经灭了。
@@ -305,7 +324,7 @@ export function mountQuality(root, client, options = {}) {
         if (!session) {
           // 连着要不到控制权就停下说清楚，不在这里空转。
           if (playStarts >= 5) {
-            focusNote('反复要不到这台琴的控制权。点"显示全部质检工具"，用第 01 步"开始自由演奏 / 新质检"看设备怎么回。');
+            focusNote('反复要不到这台琴的控制权。点"显示全部质检工具"，用第 01 步"开始远程质检"看设备怎么回。');
             playStage = 'done';
             return;
           }
@@ -377,22 +396,45 @@ export function mountQuality(root, client, options = {}) {
   brightnessInput.setAttribute('aria-label', '灯亮度');
   const brightnessValue = document.createElement('output');
   brightnessValue.textContent = `${brightness}/12`;
+  function flushBrightness() {
+    brightnessTimer = null;
+    if (pendingBrightness === null || disposed) return;
+    if (!session || stale || !current?.online || !current?.device_confirmed ||
+        !current?.snapshot?.active || current.snapshot.supports_brightness !== true) {
+      pendingBrightness = null;
+      return;
+    }
+    if (busy) return; // 普通命令结束后再调度，保留用户最后一个值。
+    const value = pendingBrightness;
+    pendingBrightness = null;
+    send('brightness', {brightness: value});
+  }
+  function scheduleBrightness() {
+    if (pendingBrightness !== null && brightnessTimer === null && !disposed) {
+      brightnessTimer = setTimeout(flushBrightness, BRIGHTNESS_INTERVAL_MS);
+    }
+  }
   const setBrightness = value => {
     brightness = saveLightLevel(value);
     brightnessInput.value = String(brightness);
     brightnessValue.textContent = `${brightness}/12`;
-    if (session && current?.device_confirmed && current?.snapshot?.active && current.snapshot.mode !== 'off') {
-      if (current.snapshot.mode === 'locate') locate(locateTargets);
-      else send('mode', {mode: current.snapshot.mode, color});
+    if (session && current?.device_confirmed && current?.snapshot?.active &&
+        current.snapshot.supports_brightness === true) {
+      pendingBrightness = brightness;
+      scheduleBrightness();
     }
   };
+  brightnessInput.oninput = () => setBrightness(brightnessInput.value);
   brightnessInput.onchange = () => setBrightness(brightnessInput.value);
   brightnessLabel.append(brightnessInput, brightnessValue);
-  $('qc-colors').append(brightnessLabel);
+  $('qc-brightness').append(brightnessLabel);
   for (const [label, level] of [['暗', 2], ['适中', 4], ['亮', 8]]) {
-    button(label, () => setBrightness(level), $('qc-colors'));
+    button(label, () => setBrightness(level), $('qc-brightness'));
   }
-  for (const [label, mode] of MODES) button(label, () => send('mode', {mode, color}), $('qc-modes'));
+  const modeButtons = MODES.map(([label, mode]) => ({mode,
+    element: button(label, () => send('mode', {mode, color}), $('qc-modes'))}));
+  const breathButton = button('呼吸灯 · 仅本地质检', () => send('mode', {mode: 'breath', color}), $('qc-modes'));
+  breathButton.disabled = true;
   for (const [label, rgb] of COLORS) {
     button(label, () => { color = rgb; send('mode', {mode: 'solid', color}); }, $('qc-colors'));
   }
@@ -456,9 +498,17 @@ export function mountQuality(root, client, options = {}) {
       message('设备或质检场次已变化，旧逐键观察已清除，请在当前场次重新确认。');
     }
     const snapshot = state.snapshot;
+    if (!stale && state.online && snapshot?.active === false &&
+        (state.command?.status === 'rejected' && state.command?.action === 'start' ||
+         snapshot?.local_test === true || state.command?.action === 'stop' && state.command?.status === 'executed')) {
+      localRequested = false;
+    }
     const compatible = snapshot?.protocol === state.protocol;
     const mine = Boolean(state.session_id) && state.controls_this_session === true;
     const live = !stale && state.online;
+    // 本地开始响应超时后，只从设备已确认且本页拥有的快照恢复会话。
+    if (localRequested && !session && live && mine && state.device_confirmed &&
+        snapshot?.local_test === true && snapshot?.active === true) session = state.session_id;
     // A snapshot that predates our own start reports no session at all; only a
     // different live session, or losing control of ours, ends it locally.
     if (session && state.session_id && (state.session_id !== session || !mine)) session = null;
@@ -472,7 +522,7 @@ export function mountQuality(root, client, options = {}) {
     $('qc-age').textContent = stale ? '状态已过期' : state.age_s == null ? '尚未收到状态'
       : `${state.age_s.toFixed(1)} 秒前更新`;
     $('qc-lease').textContent = !mine ? (state.session_id ? '另一处正在控制这台设备' : '未持有控制权')
-      : state.device_confirmed ? `控制中 · 设备已确认 · 租约 ${(state.lease_ms / 1000).toFixed(1)} 秒`
+      : state.device_confirmed ? (isLocal() ? '控制中 · 本地测试由设备计时，不依赖页面续租' : `控制中 · 设备已确认 · 租约 ${(state.lease_ms / 1000).toFixed(1)} 秒`)
         : '控制中 · 等待设备确认开始';
     const command = state.command;
     const commandKey = command ? `${state.boot_id}/${command.id}/${command.status}` : '';
@@ -507,16 +557,43 @@ export function mountQuality(root, client, options = {}) {
     for (const element of root.querySelectorAll('#qc-modes button,#qc-colors button,#qc-colors input,#qc-color')) {
       element.disabled = busy || !lightsReady;
     }
+    for (const {mode, element} of modeButtons) {
+      element.disabled = busy || !lightsReady || (isLocal() && !LOCAL_MODES.has(mode));
+    }
+    for (const element of root.querySelectorAll('#qc-colors button,#qc-color')) {
+      element.disabled = busy || !lightsReady || isLocal();
+    }
+    $('qc-color-details').hidden = isLocal();
+    $('qc-actual-brightness').textContent = `${live ? '设备回报' : '历史回报（状态未知）'} · 设定亮度 ${snapshot?.brightness ?? '—'}/12 · 实际亮度 ${snapshot?.actual_brightness ?? '—'}/12；实体发光仍待确认`;
+    const remaining = snapshot?.local_remaining_ms;
+    $('qc-local-remaining').textContent = Number.isFinite(remaining)
+      ? `${live ? '设备回报' : '历史回报（状态未知）'} · 本地剩余 ${(remaining / 1000).toFixed(1)} 秒；${live && snapshot?.active === false ? '设备回报未运行，实体熄灭待确认' : '时间不代表停止回执'}`
+      : '本地剩余时间尚未上报，不由页面推算停止。';
+    $('qc-local-start').disabled = $('qc-start').disabled || snapshot?.supports_local_test !== true;
+    breathButton.disabled = busy || !lightsReady || !isLocal() || snapshot?.supports_breath !== true;
+    for (const element of root.querySelectorAll('#qc-brightness button,#qc-brightness input')) {
+      element.disabled = !lightsReady || snapshot?.supports_brightness !== true;
+    }
+    $('qc-brightness-help').textContent = snapshot?.supports_brightness === true
+      ? '亮度单独调整，不重启灯效；实际应用等待设备回执。'
+      : '当前固件未声明支持独立亮度，控件暂不可用；不会重发模式代替。';
+    $('qc-local-status').textContent = isLocal()
+      ? (!live ? '本地质检状态未知：设备可能仍在运行，不把断网当作停止。'
+        : localStarted() ? '设备已确认本地测试运行；开始即低亮回显并计时60秒，后续模式不重置计时，实体效果待确认。'
+        : '本地质检请求已发出，等待设备状态确认。') + ' 切后台或关闭页面不终止；预计时间不能代替停止回执。'
+      : '本地质检固定60秒，设备自行计时；切后台或关闭页面不终止。需固件明确支持；停止以设备回执为准。';
     for (const element of root.querySelectorAll('#qc-locate-buttons button,#qc-target')) {
       element.disabled = busy || !lightsReady || !snapshot?.supports_locate;
     }
     calibration.setEnabled(Boolean(lightsReady) && Boolean(snapshot?.supports_locate) && !busy);
     calibration.onSnapshot(snapshot);
+    calibration.updateDevicePreview(snapshot, {live: Boolean(live), ready: Boolean(lightsReady) && !busy,
+      identity: `${device}/${state.boot_id}/${state.session_id}`});
     probe.setEnabled(Boolean(lightsReady) && Boolean(snapshot?.supports_locate) && !busy);
     probe.onSnapshot(snapshot);
     showCalibrationSupport(snapshot);
     showLink();
-    practice.setFollowSupported(snapshot?.supports_follow === true);
+    practice.setFollowSupported(snapshot?.supports_follow === true && !isLocal());
     const locating = command?.mode === 'locate';
     const targets = locating ? command.targets || [] : [];
     const confirmedTargets = live && snapshot?.active && snapshot.mode === 'locate' &&
@@ -560,7 +637,7 @@ export function mountQuality(root, client, options = {}) {
         : '未检测到';
     }
     $('qc-ack').textContent = state.command
-      ? `命令 ${state.command.id} · ${state.command.action}/${state.command.mode}：${ACK[state.command.status] || '未知'}`
+      ? `${live ? '' : '历史回执（当前设备状态未知） · '}命令 ${state.command.id} · ${state.command.action}${state.command.mode ? '/' + state.command.mode : ''}：${ACK[state.command.status] || '未知'}`
       : '尚未下发灯命令';
     if (play) { advancePlay(state); watchRestart(state); }
   }
@@ -587,16 +664,20 @@ export function mountQuality(root, client, options = {}) {
     const options = {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
     };
-    let timer = null;
-    if (timeoutMs && typeof AbortController === 'function') {
-      const controller = new AbortController();
-      options.signal = controller.signal;
-      timer = setTimeout(() => controller.abort(), timeoutMs);
-    }
+    let timeout = null;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    if (timeoutMs && controller) options.signal = controller.signal;
     try {
-      return await client.request(path, options);
+      const request = client.request(path, options);
+      if (!timeoutMs) return await request;
+      return await Promise.race([request, new Promise((resolve, reject) => {
+        timeout = setTimeout(() => {
+          reject(Object.assign(new Error('请求超时，结果未知'), {name: 'AbortError'}));
+          controller?.abort();
+        }, timeoutMs);
+      })]);
     } finally {
-      if (timer !== null) clearTimeout(timer);
+      if (timeout !== null) clearTimeout(timeout);
     }
   }
 
@@ -605,11 +686,26 @@ export function mountQuality(root, client, options = {}) {
     const requestedSession = session;
     if (!device || (renewal ? renewing : (busy && action !== 'stop'))) return;
     if (action === 'start' && (session || current?.session_id || current?.snapshot?.active)) return;
+    if (extra.local_test === true && current?.snapshot?.supports_local_test !== true) return;
+    if (['calibration_preview', 'calibration_restore'].includes(action) &&
+        (!session || stale || !current?.online || !current?.device_confirmed ||
+         current?.snapshot?.supports_calibration_preview !== true ||
+         current.snapshot.active !== true || current.snapshot.local_test !== true ||
+         (action === 'calibration_preview' && current.snapshot.mode !== 'locate'))) return;
+    if (action === 'brightness' && current?.snapshot?.supports_brightness !== true) return;
+    if (extra.mode === 'breath' && (!isLocal() || current?.snapshot?.supports_breath !== true)) return;
+    if (action === 'mode' && isLocal() && !LOCAL_MODES.has(extra.mode)) return;
+    if (renewal && localStarted()) return;
+    if (action === 'stop') clearBrightness();
+    const epoch = renewal ? commandEpoch : ++commandEpoch;
+    const requestedDevice = device;
+    if (action === 'start') localRequested = extra.local_test === true;
     if (renewal) renewing = true;
     else {
       busy = true;
       message(`正在发送：${actionName(action)}…`);
       record(`正在发送：${actionName(action)}`);
+      if (current) render(current);
     }
     try {
       const body = {action, ...extra};
@@ -618,7 +714,8 @@ export function mountQuality(root, client, options = {}) {
       if (action !== 'stop') body.boot_id = current?.boot_id ?? null;
       if (action !== 'start') body.session_id = session;
       const result = await post(`/quality/${encodeURIComponent(device)}/commands`, body,
-                                renewal ? RENEW_TIMEOUT_MS : null);
+                                renewal ? RENEW_TIMEOUT_MS : COMMAND_TIMEOUT_MS);
+      if (disposed || requestedDevice !== device || (!renewal && epoch !== commandEpoch)) return;
       if (action === 'start') {
         session = result.session_id;
         ledObservations.clear();
@@ -630,19 +727,27 @@ export function mountQuality(root, client, options = {}) {
         for (const key of Object.keys(visual)) delete visual[key];
         for (const select of root.querySelectorAll('#qc-visual select')) select.value = 'unverified';
       }
-      if (action === 'stop') session = null;
+      if (action === 'stop') { session = null; localRequested = false; }
       // A successful renewal is routine and must not overwrite the last real
       // message; the lease line already shows that control is still held.
       if (action !== 'renew') {
         message(action === 'stop'
-          ? (result.online ? '停止请求已发送，等待设备确认全灭。' : '设备当前不在线；本地租约到期后设备会自行全灭。')
+          ? (result.online ? '停止请求已发送，等待设备确认全灭。' : '设备当前不在线，停止结果未知；本地测试可能仍在运行，请等待设备恢复回报或现场确认。')
           : '请求已排队，等待设备回执。排队不等于灯已经亮。');
       }
       // 回执里的命令号交出去：校准要靠它认出"这一轮的灯"设备确认点亮了没有，
       // 排队成功不等于灯已经亮。
       return result;
     } catch (error) {
+      if (disposed || requestedDevice !== device || (!renewal && epoch !== commandEpoch)) return;
       if (renewal && requestedSession !== session) return;
+      if (!renewal && (error.name === 'AbortError' || !error.status || error.status >= 500)) {
+        const uncertainty = error.name === 'AbortError' ? '请求超时' : '未收到有效响应';
+        message(`${actionName(action)}${uncertainty}，结果未知；不要把通信异常当作未执行，请等待设备回执。`);
+        record(`${actionName(action)}${uncertainty}：结果未知`);
+        return;
+      }
+      if (action === 'start') localRequested = false;
       // HTTP status wins over an optional JSON/DOM error code: AbortError has
       // code=20, and gateways may return a code with their 5xx response.
       const transientRenewal = renewal && (error.name === 'AbortError' ||
@@ -652,7 +757,7 @@ export function mountQuality(root, client, options = {}) {
       const rejectedStart = renewal && current?.command?.action === 'start' &&
         current.command.status === 'rejected' && current.command.session_id === requestedSession;
       const reason = transientRenewal
-        ? '续租暂时未收到确认，正在重试原会话；超过3秒设备仍会安全停止。'
+        ? `续租暂时未收到确认，正在重试原会话；超过${CONTROL_LEASE_S}秒设备仍会安全停止。`
         : rejectedStart
         ? '设备拒绝开始质检；请检查钢琴 USB 连接。具体拒绝原因尚未上报，不是重复点开始就能恢复。'
         : {no_session: '控制会话已结束，请重新开始质检',
@@ -663,24 +768,30 @@ export function mountQuality(root, client, options = {}) {
       record(`${actionName(action)}失败：${reason}`);
     } finally {
       if (renewal) renewing = false;
-      else busy = false;
-      if (current) render(current);
+      else if (epoch === commandEpoch) busy = false;
+      if (!disposed && current) render(current);
+      if (!renewal && epoch === commandEpoch) scheduleBrightness();
     }
   }
 
   function renew() {
-    if (disposed || !session || document.visibilityState !== 'visible') return;
+    if (disposed || !session || (localStarted()) || document.visibilityState !== 'visible') return;
     if (current && current.session_id && current.session_id !== session) return;
     send('renew');
   }
 
   function connect(id) {
+    clearBrightness();
     source?.close();
     clearInterval(timer);
     timer = null;
     source = null;
     device = id;
+    commandEpoch++;
+    busy = false;
+    localRequested = false;
     current = null;
+    calibration.updateDevicePreview(null);
     freePlay?.stale();
     session = null;
     stale = false;
@@ -703,8 +814,9 @@ export function mountQuality(root, client, options = {}) {
       // the state on screen is now history and must stop claiming to be live.
       stale = true;
       if (current) render(current);
-      message(source?.readyState === 0 ? '状态连接正在重连，设备状态暂时未知。'
-        : '状态连接中断；未续租的灯测试会由设备租约自动停止。');
+      message(isLocal() ? '状态连接中断，正在重连；本地测试可能仍在运行，停止状态未知。'
+        : source?.readyState === 0 ? '状态连接正在重连，设备状态暂时未知。'
+        : '状态连接中断；普通远程测试未续租时由设备租约停止，实际状态待设备回报。');
     };
     source.addEventListener('signed_out', () => {
       source?.close();
@@ -795,6 +907,7 @@ export function mountQuality(root, client, options = {}) {
     };
   }
   $('qc-start').onclick = () => send('start');
+  $('qc-local-start').onclick = () => send('start', {local_test: true});
   $('qc-stop').onclick = () => send('stop');
   $('qc-save').onclick = async () => {
     if (!device) return;
@@ -821,8 +934,10 @@ export function mountQuality(root, client, options = {}) {
 
   return () => {
     disposed = true;
+    clearBrightness();
+    calibration.dispose();
     freePlay?.dispose();
-    const leaving = device && session;
+    const leaving = device && session && !isLocal();
     source?.close();
     clearInterval(timer);
     timer = null;

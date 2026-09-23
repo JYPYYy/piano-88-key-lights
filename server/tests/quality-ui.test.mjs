@@ -2,15 +2,24 @@ import test, {afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {mountQuality} from '../quality.mjs';
+import {mountQuality, CONTROL_LEASE_S} from '../quality.mjs';
 import {MusicClient} from '../music-client.mjs';
+import {spawnSync} from 'node:child_process';
+
+function validatePythonCommands(calls) {
+  const commands = calls.filter(call => call.body?.action).map(call => call.body);
+  const result = spawnSync(process.env.PYTHON || 'python', ['-c',
+    'import json,sys; from app.quality_api import Command; bodies=json.load(sys.stdin); [Command.model_validate(body) for body in bodies]; print(len(bodies))'],
+  {cwd: fileURLToPath(new URL('..', import.meta.url)), input: JSON.stringify(commands), encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+  assert.equal(Number(result.stdout.trim()), commands.length);
+}
 
 test('mapping help distinguishes old firmware and never invents per-key LED numbers', () => {
   const source = readFileSync(fileURLToPath(new URL('../quality.mjs', import.meta.url)), 'utf8');
   assert.match(source, /单个目标不借邻键/);
-  assert.match(source, /新版未校准默认3灯/);
-  assert.match(source, /旧固件可能仍为每键两灯/);
-  assert.match(source, /C8→0–2，C4→95–97，A0→173–175/);
+  assert.match(source, /实际校准动态处理/);
+  assert.doesNotMatch(source, /新版未校准默认3灯|C8→0–2|C4→95–97/);
   assert.doesNotMatch(source, /const led = \(108 - midi\) \* 2/);
   assert.doesNotMatch(source, /两灯对应且松键熄灭/);
 });
@@ -179,7 +188,7 @@ test('light controls require confirmed active input and disable after interrupti
   const active = online({...owned, device_confirmed: true,
     snapshot: {...online().snapshot, active: true, input_connected: true, supports_locate: true}});
   ui.feed(active);
-  assert.ok(controls().every(control => !control.disabled));
+  assert.ok(controls().filter(control => !control.textContent.includes('呼吸灯')).every(control => !control.disabled));
   for (const state of [
     {...active, interrupted: true},
     {...active, snapshot: {...active.snapshot, interrupted: true}},
@@ -278,7 +287,7 @@ test('renewal in flight does not disable controls or swallow clicks', async () =
   ui.timers[0].fn();
   ui.feed(online({session_id: 'session-one', controls_this_session: true, device_confirmed: true,
     snapshot: {...online().snapshot, active: true, input_connected: true}}));
-  assert.ok(ui.container.querySelectorAll('#qc-modes button').every(button => !button.disabled));
+  assert.ok(ui.container.querySelectorAll('#qc-modes button').filter(button => !button.textContent.includes('呼吸灯')).every(button => !button.disabled));
   ui.container.querySelectorAll('#qc-modes button')[0].onclick();
   await ui.settle();
   assert.equal(ui.calls.at(-1).body.action, 'mode');
@@ -397,11 +406,12 @@ test('light controls stay disabled until this browser holds the session', async 
   await ui.settle();
   ui.feed(online());
   const modes = ui.container.querySelectorAll('#qc-modes button');
-  assert.equal(modes.length, 7);
+  assert.equal(modes.length, 8);
   assert.ok(modes.every(button => button.disabled));
   ui.feed(online({session_id: 'session-one', controls_this_session: true, lease_ms: 3000,
     device_confirmed: true, snapshot: {...online().snapshot, active: true, input_connected: true}}));
-  assert.ok(modes.every(button => !button.disabled));
+  assert.ok(modes.slice(0, 7).every(button => !button.disabled));
+  assert.equal(modes[7].disabled, true, '呼吸灯仅在支持的本地会话开放');
   ui.feed(online({online: false, session_id: 'session-one', controls_this_session: true}));
   assert.ok(modes.every(button => button.disabled));
 });
@@ -585,8 +595,8 @@ test('a stalled renewal is abandoned so the next tick can still renew in the lea
   }
 });
 
-// 开始/停止不能被续租预算掐断，停止尤其要等设备回执。
-test('only renewals carry the short abort budget', async () => {
+// 普通命令使用更宽预算，但HTTP超时不是设备执行结果。
+test('ordinary commands have bounded waits and renewals retain a shorter budget', async () => {
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
   const pending = [];
@@ -599,15 +609,15 @@ test('only renewals carry the short abort budget', async () => {
     await ui.$('qc-start').onclick();
     await ui.settle();
     const start = ui.calls.find(call => call.body?.action === 'start');
-    assert.equal(start.options.signal, undefined, '开始质检不带中止预算');
+    assert.ok(start.options.signal, '普通命令也有有界等待');
     const renew = ui.calls.find(call => call.body?.action === 'renew');
     assert.notEqual(renew.options.signal, undefined, '续租带中止预算');
-    assert.deepEqual(pending.map(item => item.ms), [1200], '只有续租注册了预算');
+    assert.deepEqual(pending.map(item => item.ms), [5000, 1200], '普通命令与续租分别使用预算');
     ui.feed(online({session_id: 'session-one', controls_this_session: true, lease_ms: 3000}));
     await ui.$('qc-stop').onclick();
     await ui.settle();
     const stop = ui.calls.find(call => call.body?.action === 'stop');
-    assert.equal(stop.options.signal, undefined, '停止请求不带中止预算');
+    assert.ok(stop.options.signal, '停止也有超时，但超时不能宣告已经停止');
     ui.dispose();
   } finally {
     globalThis.setTimeout = realSetTimeout;
@@ -788,16 +798,18 @@ test('专注跟弹里有一个说人话的停止，走的是同一条停止命�
 
 // 这一页九张卡三十几个按钮，绝大多数是一次性的硬件检查。平常进来只要两件事：
 // 看琴连着没有、挑一首开始弹。所以默认就收起来——但**不能**因此自作主张去取控制权。
-test('没带曲子进来时默认只留输入检查和选曲，且不自动取控制权', async () => {
+test('默认显示硬件质检，隐藏高级工具且不自动取控制权', async () => {
   const ui = setup();
   await ui.settle();
   ui.feed(following({session_id: null, controls_this_session: false, device_confirmed: false}));
   await settle(ui);
   assert.equal(ui.calls.filter(c => c.body?.action === 'start').length, 0, '没带曲子就别自己开始');
   assert.equal(ui.$('qc-step-01').hidden, false, '输入检查要留着');
-  assert.equal(ui.$('qc-step-06').hidden, false, '选曲要留着');
-  for (const id of ['qc-step-02', 'qc-step-03', 'qc-step-04', 'qc-step-05', 'qc-step-07']) {
-    assert.equal(ui.$(id).hidden, true, id + ' 是一次性工具，平常该收起来');
+  for (const id of ['qc-step-02', 'qc-step-03', 'qc-step-04']) {
+    assert.equal(ui.$(id).hidden, false, id + ' 是默认质检工具');
+  }
+  for (const id of ['qc-step-05', 'qc-step-06', 'qc-step-07']) {
+    assert.equal(ui.$(id).hidden, true, id + ' 是高级工具');
   }
   // 选曲那张卡平常仍然是"选曲"，不是"跟弹进度"——那是带着曲子进来才有的样子。
   assert.equal(ui.$('qc-step-06-title').textContent, '选曲：这台琴练哪一首');
@@ -808,6 +820,9 @@ test('没带曲子进来时默认只留输入检查和选曲，且不自动取�
   for (const id of ['qc-step-02', 'qc-step-05', 'qc-step-07']) {
     assert.equal(ui.$(id).hidden, false, id + ' 展开后应当看得见');
   }
+  ui.$('qc-focus-buttons').children.find(b => b.textContent === '收起高级工具').onclick();
+  assert.equal(ui.$('qc-step-05').hidden, true);
+  assert.equal(ui.$('qc-step-03').hidden, false);
   ui.dispose();
 });
 
@@ -884,7 +899,7 @@ test('回到第 1 组才说回到了第 1 组', async () => {
 // 用户那次"一堆 bug"，设备日志里其实是：同步成串超时 → 3 秒租约撑不住 →
 // 会话卡在中断 → 开始质检那条命令没被取走就过期。页面当时什么都没说，
 // 于是看起来就是软件坏了。页面看得见这两件事，就该数出来讲清楚。
-test('续租超时会被数进链路状态，并说明灯不亮多半不是页面的问题', async () => {
+test('续租超时只报告证据，不武断归因页面或网络', async () => {
   const ui = setup();
   await ui.settle();
   ui.feed(online());
@@ -894,9 +909,124 @@ test('续租超时会被数进链路状态，并说明灯不亮多半不是页�
   ui.reply = () => { const error = new Error('timeout'); error.name = 'AbortError'; throw error; };
   for (let i = 0; i < 3; i++) { ui.timers[0].fn(); await ui.settle(); }
   ui.feed(online({session_id: 'session-one', controls_this_session: true, device_confirmed: true}));
-  assert.match(ui.$('qc-link').textContent, /链路不稳/);
+  assert.match(ui.$('qc-link').textContent, /通信待核查/);
   assert.match(ui.$('qc-link').textContent, /3 次续租超时/);
-  assert.match(ui.$('qc-link').textContent, /不是页面的问题/);
+  assert.match(ui.$('qc-link').textContent, /原因未确定/);
+  assert.doesNotMatch(ui.$('qc-link').textContent, /不是页面的问题/);
+  ui.dispose();
+});
+
+// 0923：手机和琴常在同一条差 Wi-Fi 上，浏览器↔服务端这条线也会被成串超时吃掉，
+// 不能只有设备侧有宽限。下面三条用一个迷你的"服务端"模拟 CONTROL_LEASE_S 的判定：
+// 宽限只在续租真正到达服务端时才续期（"上一次成功联系"），期间丢的请求不算数。
+// 会话是否存活完全由服务端回执决定——页面自己不计时判断掉线，这里只是核对
+// 页面在两种回执下的反应都对，并用宽限=0反证这两条测试真的在测宽限本身。
+function burstServer(graceS) {
+  const state = {now: 0, controlExpires: null, session: 'session-burst', failing: null};
+  const reply = (path, options) => {
+    if (!path.endsWith('/commands')) return {items: [{device_id: 'pf0f5bd7685dc'}], unbound: [], protocol: 1};
+    const body = JSON.parse(options.body);
+    if (body.action === 'start') {
+      state.controlExpires = state.now + graceS;
+      return {id: 1, action: 'start', status: 'queued', session_id: state.session,
+        lease_ms: Math.max(0, Math.round((state.controlExpires - state.now) * 1000))};
+    }
+    if (body.action === 'renew') {
+      if (state.failing && state.failing()) {
+        const error = new Error('timeout');
+        error.name = 'AbortError';
+        throw error;
+      }
+      if (state.now >= state.controlExpires) {
+        const error = new Error('租约已过期');
+        error.status = 409;
+        error.code = 'lease_expired';
+        throw error;
+      }
+      state.controlExpires = state.now + graceS;
+      return {status: 'renewed', session_id: state.session, device_confirmed: true,
+        lease_ms: Math.round((state.controlExpires - state.now) * 1000)};
+    }
+    throw Object.assign(new Error('burstServer 未实现该动作'), {status: 500});
+  };
+  return {state, reply};
+}
+
+async function startIntoBurst(ui, mock) {
+  ui.reply = mock.reply;
+  await ui.$('qc-start').onclick();
+  await ui.settle();
+  ui.feed(online({session_id: mock.state.session, controls_this_session: true, device_confirmed: true}));
+}
+
+// 每 tick 代表一次 500ms 续租周期；failing() 为真时这次请求视为丢在路上，不到服务端，
+// 宽限截止时间不因此推迟——这正是"从上一次成功联系算起"的宽限语义。
+async function tick(ui, mock, seconds = 0.5) {
+  mock.state.now += seconds;
+  ui.timers[0].fn();
+  await ui.settle();
+}
+
+test('浏览器续租扛住 10 秒内的一串超时，会话不掉（10 秒宽限与设备/服务端一致）', async () => {
+  const ui = setup();
+  await ui.settle();
+  ui.feed(online());
+  const mock = burstServer(CONTROL_LEASE_S);
+  await startIntoBurst(ui, mock);
+
+  // 连续 15 次续租都丢在路上：15 * 0.5s = 7.5s，仍在 10 秒宽限内。
+  mock.state.failing = () => true;
+  for (let i = 0; i < 15; i++) await tick(ui, mock);
+  assert.match(ui.$('qc-link').textContent, /15 次续租超时/);
+  assert.doesNotMatch(ui.$('qc-message').textContent, /控制租约已过期/);
+
+  // 链路恢复：下一次续租终于到达服务端，此时仍在宽限内，会话延续。
+  mock.state.failing = () => false;
+  await tick(ui, mock);
+  assert.doesNotMatch(ui.$('qc-message').textContent, /控制租约已过期|请重新开始质检/);
+  assert.equal(ui.calls.at(-1).body.action, 'renew');
+  assert.equal(ui.calls.at(-1).body.session_id, 'session-burst', '会话没有被换掉或清空');
+  ui.dispose();
+});
+
+test('浏览器续租超过 10 秒宽限才恢复，服务端已判过期，页面如实报告并停止续租', async () => {
+  const ui = setup();
+  await ui.settle();
+  ui.feed(online());
+  const mock = burstServer(CONTROL_LEASE_S);
+  await startIntoBurst(ui, mock);
+
+  // 连续 25 次续租丢在路上：25 * 0.5s = 12.5s，超过 10 秒宽限。
+  mock.state.failing = () => true;
+  for (let i = 0; i < 25; i++) await tick(ui, mock);
+
+  // 链路恢复，但服务端早已把租约算作过期。
+  mock.state.failing = () => false;
+  await tick(ui, mock);
+  assert.match(ui.$('qc-message').textContent, /控制租约已过期，请重新开始质检/);
+
+  // 会话已经清空：下一个续租周期不再发请求，不是"看起来正常其实没续上"。
+  const before = ui.calls.length;
+  await tick(ui, mock);
+  assert.equal(ui.calls.length, before, '会话已判定结束后不应再自动续租');
+  ui.dispose();
+});
+
+// 反证：把宽限直接设成 0（不是与设备/服务端一致的 10 秒），同一套"丢一次、再恢复"的
+// 剧本必须立刻判定过期。证明上面两条测试确实在测宽限值本身，不是摆设——真的把
+// CONTROL_LEASE_S 改小也会让第一条测试变红。
+test('反证：宽限为 0 时，哪怕只丢一次续租也会立刻判定过期', async () => {
+  const ui = setup();
+  await ui.settle();
+  ui.feed(online());
+  const mock = burstServer(0);
+  await startIntoBurst(ui, mock);
+
+  mock.state.failing = () => true;
+  await tick(ui, mock);
+  mock.state.failing = () => false;
+  await tick(ui, mock);
+  assert.match(ui.$('qc-message').textContent, /控制租约已过期，请重新开始质检/);
   ui.dispose();
 });
 
@@ -909,6 +1039,241 @@ test('命令没被取走就过期，也算链路账上', async () => {
   // 同一条命令重复上报不能重复计数。
   ui.feed(online({command: {id: 7, action: 'start', status: 'expired'}}));
   assert.match(ui.$('qc-link').textContent, /1 条命令没送到就过期/);
+  ui.dispose();
+});
+
+test('本地模式能力闸门、60秒请求、断网后台与退出不误停', async () => {
+  const ui = setup();
+  await ui.settle();
+  ui.feed(online());
+  assert.equal(ui.$('qc-local-start').disabled, true);
+  await ui.$('qc-local-start').onclick();
+  assert.equal(ui.calls.filter(c => c.body?.action === 'start').length, 0);
+  const snapshot = {...online().snapshot, supports_local_test: true, supports_breath: true};
+  ui.feed(online({snapshot}));
+  assert.equal(ui.$('qc-local-start').disabled, false);
+  await ui.$('qc-local-start').onclick();
+  const start = ui.calls.find(c => c.body?.action === 'start');
+  assert.equal(start.body.local_test, true);
+  assert.equal(Object.hasOwn(start.body, 'duration_s'), false);
+  assert.equal(ui.calls.filter(c => c.body?.action === 'renew').length, 1);
+  ui.feed(online({session_id: 'session-one', controls_this_session: true, device_confirmed: true,
+    snapshot: {...snapshot, local_test: true, active: true, local_remaining_ms: 60000}}));
+  await ui.settle();
+  assert.equal(ui.calls.filter(call => call.body?.action === 'mode').length, 0,
+    '本地start由设备直接echo，确认后不可补发冗余mode');
+  const keyScan = ui.$('qc-modes').children[4];
+  assert.equal(keyScan.disabled, false);
+  await keyScan.onclick();
+  assert.equal(ui.calls.at(-1).body.mode, 'key_scan');
+  const afterChoice = ui.calls.length;
+  ui.feed(online({session_id: 'session-one', controls_this_session: true, device_confirmed: true,
+    snapshot: {...snapshot, local_test: true, active: true, mode: 'echo', local_remaining_ms: 0}}));
+  ui.timers[0].fn();
+  await ui.settle();
+  assert.equal(ui.calls.length, afterChoice, '迟到echo快照及零秒active不能覆盖首选模式或恢复续租');
+  assert.match(ui.$('qc-local-status').textContent, /设备已确认本地测试运行/);
+  const breath = ui.$('qc-modes').children.at(-1);
+  assert.equal(breath.disabled, false);
+  await breath.onclick();
+  assert.equal(ui.calls.at(-1).body.mode, 'breath');
+  const beforeIllegal = ui.calls.length;
+  for (const index of [1, 5, 6]) {
+    const illegal = ui.$('qc-modes').children[index];
+    assert.equal(illegal.disabled, true);
+    await illegal.onclick();
+  }
+  assert.equal(ui.calls.length, beforeIllegal);
+  validatePythonCommands(ui.calls);
+  globalThis.document.visibilityState = 'hidden';
+  ui.timers[0].fn();
+  ui.sources[0].onerror();
+  assert.match(ui.$('qc-message').textContent, /可能仍在运行.*未知/);
+  assert.match(ui.$('qc-local-status').textContent, /状态未知/);
+  const before = ui.calls.length;
+  ui.dispose();
+  await ui.settle();
+  assert.equal(ui.calls.length, before, '退出本地模式页面不能补发stop');
+});
+
+test('亮度仅发独立brightness，不重发locate或模式', async () => {
+  const ui = setup();
+  await ui.settle();
+  ui.feed(online());
+  await ui.$('qc-start').onclick();
+  const state = online({session_id: 'session-one', controls_this_session: true, device_confirmed: true,
+    snapshot: {...online().snapshot, active: true, mode: 'locate', supports_brightness: true}});
+  ui.feed(state);
+  const level = ui.$('qc-brightness').children.find(child => child.textContent === '亮');
+  assert.equal(level.disabled, false);
+  level.onclick();
+  await new Promise(resolve => setTimeout(resolve, 180));
+  await ui.settle();
+  assert.equal(ui.calls.at(-1).body.action, 'brightness');
+  validatePythonCommands(ui.calls);
+  assert.equal(ui.calls.at(-1).body.brightness, 8);
+  assert.equal(ui.calls.at(-1).body.mode, undefined);
+  ui.feed({...state, snapshot: {...state.snapshot, supports_brightness: false}});
+  assert.equal(level.disabled, true);
+  const before = ui.calls.length;
+  level.onclick();
+  await ui.settle();
+  assert.equal(ui.calls.length, before, '旧固件不可收到新命令');
+  ui.dispose();
+});
+
+test('普通命令超时结果未知，stop越过busy，迟到start不能复活会话', async () => {
+  const original = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout};
+  const budgets = [];
+  globalThis.setTimeout = (fn, ms) => { budgets.push({fn, ms}); return budgets.length; };
+  globalThis.clearTimeout = () => {};
+  try {
+    const ui = setup();
+    await ui.settle();
+    ui.feed(online());
+    let finishStart;
+    ui.reply = (path, options) => JSON.parse(options.body).action === 'start'
+      ? new Promise(resolve => { finishStart = resolve; }) : {online: true};
+    const pendingStart = ui.$('qc-start').onclick();
+    await ui.$('qc-stop').onclick();
+    assert.equal(ui.calls.at(-1).body.action, 'stop');
+    finishStart({session_id: 'late-session'});
+    await pendingStart;
+    assert.equal(ui.calls.filter(c => c.body?.action === 'renew').length, 0);
+    ui.reply = () => new Promise(() => {});
+    const pendingStop = ui.$('qc-stop').onclick();
+    assert.equal(budgets.at(-1).ms, 5000);
+    budgets.at(-1).fn();
+    await pendingStop;
+    assert.match(ui.$('qc-message').textContent, /请求超时，结果未知/);
+    assert.doesNotMatch(ui.$('qc-message').textContent, /已停止/);
+    ui.dispose();
+  } finally { Object.assign(globalThis, original); }
+});
+
+test('亮度input限频合并，busy保留末值，stop清除排队亮度', async () => {
+  const original = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout};
+  const budgets = [];
+  globalThis.setTimeout = (fn, ms) => { budgets.push({fn, ms}); return budgets.length; };
+  globalThis.clearTimeout = id => { if (budgets[id - 1]) budgets[id - 1].cleared = true; };
+  try {
+    const ui = setup(); await ui.settle(); ui.feed(online()); await ui.$('qc-start').onclick();
+    ui.feed(online({session_id: 'session-one', controls_this_session: true, device_confirmed: true,
+      snapshot: {...online().snapshot, active: true, supports_brightness: true}}));
+    let finish;
+    ui.reply = (path, options) => JSON.parse(options.body).action === 'mode'
+      ? new Promise(resolve => { finish = resolve; }) : {status: 'queued'};
+    ui.$('qc-modes').children[2].onclick();
+    const slider = ui.container.querySelectorAll('#qc-brightness input')[0];
+    assert.equal(slider.disabled, false);
+    for (const value of ['3', '5', '9']) { slider.value = value; slider.oninput(); }
+    const scheduled = budgets.filter(item => item.ms === 150);
+    assert.equal(scheduled.length, 1);
+    scheduled[0].fn();
+    assert.equal(ui.calls.filter(call => call.body?.action === 'brightness').length, 0);
+    finish({status: 'queued'}); await ui.settle();
+    budgets.filter(item => item.ms === 150).at(-1).fn(); await ui.settle();
+    assert.equal(ui.calls.at(-1).body.brightness, 9);
+    slider.value = '11'; slider.oninput();
+    const pending = budgets.filter(item => item.ms === 150).at(-1);
+    await ui.$('qc-stop').onclick();
+    assert.equal(pending.cleared, true);
+    pending.fn(); await ui.settle();
+    assert.equal(ui.calls.at(-1).body.action, 'stop');
+    validatePythonCommands(ui.calls);
+    ui.dispose();
+  } finally { Object.assign(globalThis, original); }
+});
+
+test('设备实际亮度及剩余时间来自快照，陈旧零秒不算停止', async () => {
+  const ui = setup(); await ui.settle();
+  ui.feed(online({snapshot: {...online().snapshot, active: true, local_test: true,
+    local_remaining_ms: 12500, brightness: 8, actual_brightness: 3}}));
+  assert.match(ui.$('qc-actual-brightness').textContent, /设定亮度 8\/12.*实际亮度 3\/12/);
+  assert.match(ui.$('qc-local-remaining').textContent, /12.5 秒/);
+  ui.feed(online({online: false, snapshot: {...online().snapshot, active: false,
+    local_test: true, local_remaining_ms: 0}}));
+  assert.match(ui.$('qc-local-remaining').textContent, /历史回报（状态未知）.*0.0 秒/);
+  assert.doesNotMatch(ui.$('qc-local-remaining').textContent, /设备回报未运行/);
+  ui.dispose();
+});
+
+test('草稿显式临时预览与恢复经过真实协议校验，回执与未知状态分离', async () => {
+  const ui = setup(); await ui.settle(); ui.feed(online());
+  const host = ui.$('qc-calibrate-host');
+  const buttons = descendants(host, 'button');
+  const preview = buttons.find(b => b.textContent === '在设备临时预览草稿（不保存）');
+  const restore = buttons.find(b => b.textContent === '恢复设备原校准（不写NVS）');
+  const draft = descendants(host, 'textarea')[0];
+  const text = () => descendants(host, 'p').map(p => p.textContent).join('\n');
+  assert.equal(preview.disabled, true);
+  const snapshot = {...online().snapshot, supports_local_test: true, supports_calibration_preview: true,
+    local_test: true, active: true, mode: 'locate', calibration_preview: false};
+  ui.feed(online({snapshot: {...snapshot, active: false}}));
+  await ui.$('qc-local-start').onclick();
+  const state = online({session_id: 'session-one', controls_this_session: true,
+    device_confirmed: true, snapshot});
+  ui.feed(state);
+  await preview.onclick();
+  assert.match(text(), /请填写明确的校准 JSON 草稿/);
+  draft.value = JSON.stringify({anchors: [175, 95, 0], offsets: {}, width: 3});
+  const beforeDraft = draft.value;
+  await preview.onclick();
+  const sent = ui.calls.at(-1).body;
+  assert.equal(sent.action, 'calibration_preview');
+  assert.equal(sent.calibration.offsets.length, 88);
+  assert.equal(draft.value, beforeDraft);
+  assert.match(text(), /已排队，等待设备执行/);
+  assert.doesNotMatch(text(), /设备已确认临时预览/);
+  ui.feed({...state, snapshot: {...snapshot, calibration_preview: true, ack_id: 1, ack_status: 'executed'}});
+  assert.match(text(), /设备已确认临时预览/);
+  ui.sources[0].onerror();
+  assert.match(text(), /设备校准状态未知/);
+  assert.equal(restore.disabled, true);
+  ui.feed({...state, snapshot: {...snapshot, mode: 'echo', calibration_preview: false}});
+  assert.equal(preview.disabled, true);
+  assert.equal(restore.disabled, false);
+  assert.match(text(), /未应用临时预览/);
+  await restore.onclick();
+  assert.equal(ui.calls.at(-1).body.action, 'calibration_restore');
+  assert.equal(Object.hasOwn(ui.calls.at(-1).body, 'calibration'), false);
+  validatePythonCommands(ui.calls);
+  ui.feed({...state, snapshot: {...snapshot, ack_id: 1, ack_status: 'rejected'}});
+  assert.match(text(), /设备拒绝请求/);
+  ui.reply = () => { throw Object.assign(new Error('timeout'), {name: 'AbortError'}); };
+  await restore.onclick();
+  assert.match(text(), /请求失败或结果未知/);
+  assert.doesNotMatch(text(), /设备已确认恢复原校准/);
+  ui.feed({...state, snapshot: {...snapshot, active: false, calibration_preview: false}});
+  assert.equal(preview.disabled, true);
+  assert.equal(restore.disabled, true);
+  assert.equal(ui.calls.some(c => c.body?.action === 'calibrate'), false, '不得自动写NVS');
+  ui.dispose();
+});
+
+test('无mode的恢复命令回执不拼undefined，排队仍是等待设备', async () => {
+  const ui = setup(); await ui.settle();
+  const command = {id: 5, action: 'calibration_restore', status: 'queued'};
+  ui.feed(online({command}));
+  assert.match(ui.$('qc-ack').textContent, /命令 5 · calibration_restore：等待设备取走/);
+  assert.doesNotMatch(ui.$('qc-ack').textContent, /undefined|设备已执行/);
+  ui.feed(online({command: {...command, status: 'executed'}}));
+  assert.match(ui.$('qc-ack').textContent, /calibration_restore：设备已执行/);
+  assert.doesNotMatch(ui.$('qc-ack').textContent, /undefined|历史回执/);
+  ui.dispose();
+});
+
+test('断线及离线回执保留历史执行事实但明确当前未知，恢复新快照才去掉历史标记', async () => {
+  const ui = setup(); await ui.settle();
+  const command = {id: 5, action: 'calibration_restore', status: 'executed'};
+  ui.feed(online({command}));
+  ui.sources[0].onerror();
+  assert.match(ui.$('qc-ack').textContent, /历史回执（当前设备状态未知）.*命令 5.*设备已执行/);
+  ui.feed(online({online: false, command}));
+  assert.match(ui.$('qc-ack').textContent, /历史回执（当前设备状态未知）.*设备已执行/);
+  ui.feed(online({command}));
+  assert.doesNotMatch(ui.$('qc-ack').textContent, /历史回执|当前设备状态未知/);
+  assert.match(ui.$('qc-ack').textContent, /命令 5.*设备已执行/);
   ui.dispose();
 });
 

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import quality_api
 from app.music_authenticated import create_authenticated_app
+from app.quality_service import CONTROL_LEASE_S
 
 ORIGIN = 'https://music.test'
 PASSWORD = 'synthetic-password-only'
@@ -294,7 +295,7 @@ def test_lease_survives_a_slow_device_and_expires_without_renewal(app, clock):
         assert client.post(f'/music/v1/quality/{DEVICE}/commands',
                            json={'action': 'renew', 'session_id': session},
                            headers=headers).json()['device_confirmed'] is True
-        clock.advance(4)
+        clock.advance(CONTROL_LEASE_S + 1)
         assert client.post(f'/music/v1/quality/{DEVICE}/commands',
                            json={'action': 'renew', 'session_id': session},
                            headers=headers).json()['code'] == 'no_session'
@@ -318,10 +319,28 @@ def test_second_browser_cannot_steal_a_live_session(app, clock):
                                  'mode': 'solid', 'request_id': 'm2'},
                            headers=other).json()['code'] == 'controller_busy'
         assert second.post(f'/music/v1/quality/{DEVICE}/commands',
-                           json={'action': 'stop', 'request_id': 'x2'},
+                           json={'action': 'renew', 'session_id': session},
                            headers=other).json()['code'] == 'controller_busy'
+        with TestClient(app, base_url=ORIGIN) as outsider:
+            forbidden_headers = login(outsider, 'bob')
+            for action in ('start', 'mode', 'renew', 'stop'):
+                denied = command(outsider, forbidden_headers, action=action,
+                                 boot_id='boot1', session_id=session,
+                                 request_id=f'bob-{action}')
+                assert denied.status_code == 403
+                assert denied.json()['code'] == 'device_forbidden'
+        # The bound owner may request a safety stop from a new login, without
+        # obtaining permission to start, change modes or renew the existing run.
+        stopped = second.post(f'/music/v1/quality/{DEVICE}/commands',
+                              json={'action': 'stop', 'request_id': 'x2'},
+                              headers=other)
+        assert stopped.status_code == 200
+        assert stopped.json()['status'] == 'queued'
         clock.advance(4)
-        assert sync(first, snapshot(snapshot_sequence=2)).json()['lease_ms'] == 0
+        reply = sync(first, snapshot(snapshot_sequence=2)).json()
+        assert reply['lease_ms'] == 0
+        assert reply['command']['action'] == 'stop'
+        assert reply['command']['id'] == stopped.json()['id']
         assert command(second, other, action='start', boot_id='boot1',
                        request_id='s3').json()['action'] == 'start'
 

@@ -20,12 +20,14 @@ def run(root, cjson):
 #include "cJSON.h"
 #include "quality_check.h"
 #include "piano_key_geometry.h"
+#include "quality_network_lease.h"
 #define portMAX_DELAY 0
 #define xSemaphoreTake(a,b) ((void)0)
 #define xSemaphoreGive(a) ((void)0)
 '''
     harness = r'''
-static uint64_t now = 1000000, s_lease_until_us;
+static uint64_t now = 1000000;
+static quality_network_lease_t s_lease;
 static char s_boot_id[17] = "boot1", s_session_id[QUALITY_LINK_SESSION_MAX];
 static bool s_pending_valid;
 static quality_link_command_t s_pending;
@@ -38,11 +40,11 @@ static void locate(const char *notes)
     snprintf(json, sizeof(json), "{\"protocol\":1,\"boot_id\":\"boot1\",\"session_id\":\"s1\",\"lease_ms\":3000,\"command\":{\"id\":1,\"action\":\"mode\",\"mode\":\"locate\",\"color\":[12,12,12],\"session_id\":\"s1\",\"targets\":[%s]}}", notes);
     quality_link_apply(json, now);
 }
-static void calibrate(unsigned width)
+static void calibrate(unsigned width, const char *action)
 {
     char json[2048];
     unsigned i;
-    size_t used = (size_t)snprintf(json, sizeof(json), "{\"protocol\":1,\"boot_id\":\"boot1\",\"session_id\":\"s1\",\"lease_ms\":3000,\"command\":{\"id\":2,\"action\":\"calibrate\",\"mode\":\"off\",\"color\":[0,0,0],\"session_id\":\"s1\",\"calibration\":{\"anchors\":[175,95,0],\"width\":%u,\"offsets\":[", width);
+    size_t used = (size_t)snprintf(json, sizeof(json), "{\"protocol\":1,\"boot_id\":\"boot1\",\"session_id\":\"s1\",\"lease_ms\":3000,\"command\":{\"id\":2,\"action\":\"%s\",\"mode\":\"off\",\"color\":[0,0,0],\"session_id\":\"s1\",\"calibration\":{\"anchors\":[175,95,0],\"width\":%u,\"offsets\":[", action, width);
     for (i = 0; i < 88; i++)
         used += (size_t)snprintf(json + used, sizeof(json) - used, "%s0", i ? "," : "");
     snprintf(json + used, sizeof(json) - used, "]}}}");
@@ -53,34 +55,44 @@ int main(void)
     unsigned i;
     const char *start = "{\"protocol\":1,\"boot_id\":\"boot1\",\"session_id\":\"s1\",\"lease_ms\":3000,\"command\":{\"id\":1,\"action\":\"start\",\"mode\":\"off\",\"color\":[0,0,0],\"session_id\":\"s1\"}}";
     quality_link_apply(start, 500000);
-    assert(s_pending_valid && s_lease_until_us == 3500000);
+    assert(s_pending_valid && s_lease.until_us == 3500000 && s_lease.contact_us == 500000);
     now = 4000000;
     quality_link_apply(start, 500000);
-    assert(!s_pending_valid && s_lease_until_us <= now);
+    // 迟到 3.5 秒的成功回复：命令按服务器截止时间作废；租约只剩"请求发出 + 宽限"余下的那一段。
+    assert(!s_pending_valid && s_lease.until_us <= now);
+    assert(quality_network_remaining_ms(&s_lease, now) == (500000 + QUALITY_NETWORK_GRACE_US - now) / 1000);
     quality_link_apply("{\"protocol\":1,\"boot_id\":\"wrong\",\"session_id\":\"s1\",\"lease_ms\":3000}", now);
-    assert(!s_pending_valid && !s_lease_until_us);
-    calibrate(3);
+    assert(!s_pending_valid && !s_lease.until_us);
+    calibrate(3, "calibrate");
     assert(s_pending_valid && s_pending.action == QUALITY_LINK_CALIBRATE);
     assert(s_pending.calibration.width == 3 && s_pending.calibration.anchors[0] == 175 &&
            s_pending.calibration.anchors[1] == 95 && s_pending.calibration.anchors[2] == 0);
     for (i = 0; i < 88; i++) assert(s_pending.calibration.offsets[i] == 0);
-    calibrate(2);
-    assert(!s_pending_valid && !s_lease_until_us);
-    calibrate(4);
+    calibrate(2, "calibrate");
+    assert(!s_pending_valid && !s_lease.until_us);
+    calibrate(4, "calibration_preview");
+    assert(s_pending_valid && s_pending.action == QUALITY_LINK_CALIBRATION_PREVIEW);
+    calibrate(4, "calibrate");
     assert(s_pending_valid && s_pending.calibration.width == 4);
     locate("60,64,67,72");
     assert(s_pending_valid && s_pending.target_count == 4 && s_pending.target_notes[3] == 72);
     locate("60,64,67,72,76");
-    assert(!s_pending_valid && !s_lease_until_us);
+    assert(!s_pending_valid && !s_lease.until_us);
     locate("60,64,67,60");
-    assert(!s_pending_valid && !s_lease_until_us);
+    assert(!s_pending_valid && !s_lease.until_us);
     locate("20");
-    assert(!s_pending_valid && !s_lease_until_us);
+    assert(!s_pending_valid && !s_lease.until_us);
     locate("109");
-    assert(!s_pending_valid && !s_lease_until_us);
+    assert(!s_pending_valid && !s_lease.until_us);
     locate("60.5");
-    assert(!s_pending_valid && !s_lease_until_us);
-    puts("real quality parser: four targets, overflow, duplicates, pitch bounds, expired lease and boot mismatch passed");
+    assert(!s_pending_valid && !s_lease.until_us);
+    quality_link_apply("{\"protocol\":1,\"boot_id\":\"boot1\",\"session_id\":\"s1\",\"lease_ms\":3000,\"command\":{\"id\":3,\"action\":\"start\",\"local_test\":true,\"mode\":\"off\",\"color\":[0,0,0],\"session_id\":\"s1\",\"deadline_ms\":200}}", now);
+    assert(s_pending_valid && s_pending.local_test && s_pending.deadline_us == now+200000);
+    quality_link_apply("{\"protocol\":1,\"boot_id\":\"boot1\",\"session_id\":\"s1\",\"lease_ms\":3000,\"command\":{\"id\":4,\"action\":\"brightness\",\"brightness\":0,\"mode\":\"off\",\"color\":[0,0,0],\"session_id\":\"s1\"}}", now);
+    assert(s_pending_valid && s_pending.action == QUALITY_LINK_BRIGHTNESS && !s_pending.brightness);
+    quality_link_apply("{\"protocol\":1,\"boot_id\":\"boot1\",\"session_id\":\"s1\",\"lease_ms\":3000,\"command\":{\"id\":5,\"action\":\"mode\",\"mode\":\"breath\",\"color\":[12,12,12],\"session_id\":\"s1\",\"deadline_ms\":0}}", now);
+    assert(!s_pending_valid);
+    puts("real quality parser: local start, independent brightness, command deadlines and legacy validation passed");
     return 0;
 }
 '''

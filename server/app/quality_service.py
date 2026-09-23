@@ -16,14 +16,31 @@ from contextlib import closing
 
 PROTOCOL = 1
 OFFLINE_AFTER_S = 3.0     # the device syncs about twice a second while a check runs
-CONTROL_LEASE_S = 3.0     # matches the firmware lease; the browser renews well inside it
-DELIVERY_WINDOW_S = 3.0   # a command the device never picked up expires instead of running late
+# Browser control lease; the page renews every 0.5 s, each renewal rolling this
+# deadline forward from that request's arrival (last successful contact), same
+# shape as the device's own lease below. Phone and piano are often on the same
+# bad Wi-Fi, so a burst of browser<->server timeouts must survive as long as a
+# burst of device<->server timeouts does: this must equal LINK_GRACE_S below and
+# firmware QUALITY_NETWORK_GRACE_US (firmware/experimental/quality_network_lease.h).
+# All three must stay equal; bumping one without the others reintroduces the gap.
+CONTROL_LEASE_S = 10.0
+LOCAL_RUN_S = 60.0       # firmware local deadline, measured from actual start
+# Device sync timeouts (status=-4, ~2.2 s each) come in bursts. The firmware keeps its
+# lease for LINK_GRACE_S after the last successful sync (QUALITY_NETWORK_GRACE_US), so a
+# queued command must survive the same burst: it is retransmitted until ACK for the whole
+# grace. Past it the device has gone dark on its own; running that late is not allowed.
+# Must equal CONTROL_LEASE_S above; see its comment.
+LINK_GRACE_S = 10.0
+DELIVERY_WINDOW_S = LINK_GRACE_S
+DEVICE_DEADLINE_MAX_MS = 3000  # firmware rejects a larger per-command deadline_ms
 REQUEST_MEMORY = 32       # replayed request ids kept per device, bounded
 SIGHTING_MEMORY = 16      # unbound devices remembered so an operator can bind them
 REPORT_LIMIT = 50
 MODES = ('off', 'solid', 'echo', 'scan', 'key_scan', 'random', 'random_color', 'locate',
-         'follow')
-ACTIONS = ('start', 'stop', 'renew', 'mode')
+         'follow', 'breath')
+LOCAL_MODES = ('off', 'echo', 'scan', 'key_scan', 'locate', 'breath')
+ACTIONS = ('start', 'stop', 'renew', 'mode', 'brightness', 'calibrate',
+           'calibration_preview', 'calibration_restore')
 ACK_STATES = ('none', 'executed', 'rejected')
 MAX_LEVEL = 12
 KEYS = 88
@@ -139,6 +156,7 @@ class QualityService:
                 'sequence': 0, 'command': None, 'session_id': None, 'controller': None,
                 'session_started': None, 'session_ended': None,
                 'control_expires': 0.0, 'device_confirmed': False, 'interrupted': False,
+                'local_test': False, 'local_execution': False, 'local_possible_until': None,
                 'requests': OrderedDict()}
         return current
 
@@ -149,12 +167,18 @@ class QualityService:
         if had_session or state['session_started'] is not None:
             state['session_ended'] = time.time()
         state['control_expires'] = 0.0
+        state['local_test'] = False
+        state['local_execution'] = False
+        state['local_possible_until'] = None
         state['device_confirmed'] = False
         state['interrupted'] = interrupted
         state['requests'].clear()
 
     def expire(self, state, now):
-        if state['session_id'] and state['control_expires'] <= now:
+        # A delivered local start may already be running even if its ACK was lost.
+        # Keep that uncertainty; only a device receipt confirms execution or stop.
+        start_in_flight = state['local_test'] and state['local_possible_until'] is not None
+        if state['session_id'] and not state['local_execution'] and not start_in_flight and state['control_expires'] <= now:
             self.end_session(state, interrupted=True)
 
     def online(self, state, now):
@@ -172,6 +196,12 @@ class QualityService:
             'controls_this_session': bool(controller is not None and state['session_id']
                                           and state['controller'] == controller),
             'device_confirmed': state['device_confirmed'],
+            'local_test': state['local_test'],
+            'execution_unknown': bool(
+                (state['local_possible_until'] is not None and not state['session_id']) or
+                (not self.online(state, now) and
+                 (state['local_test'] or ((state['snapshot'] or {}).get('local_test') and
+                                         (state['snapshot'] or {}).get('active'))))),
             'lease_ms': max(0, int((state['control_expires'] - now) * 1000)) if state['session_id'] else 0,
             'command': None if command is None else {key: value for key, value in command.items()
                                                      if key not in ('queued_at', 'delivered_at', 'controller')},
@@ -216,6 +246,27 @@ class QualityService:
                 result = self.stop(state, controller, now)
             elif action == 'start':
                 result = self.start(state, controller, now, body)
+            elif action == 'brightness':
+                self.require_ready(state, now, body)
+                self.require_session(state, controller, now, body)
+                if not (state['snapshot'] or {}).get('supports_brightness'):
+                    raise QualityError('firmware_incompatible')
+                result = self.queue(state, controller, now, 'brightness', 'off', [0, 0, 0])
+                state['command']['brightness'] = body['brightness']
+                result['brightness'] = body['brightness']
+            elif action in ('calibration_preview', 'calibration_restore'):
+                self.require_ready(state, now, body)
+                self.require_session(state, controller, now, body)
+                snapshot = state['snapshot'] or {}
+                if not snapshot.get('supports_calibration_preview'):
+                    raise QualityError('firmware_incompatible')
+                if not state['local_test'] or not snapshot.get('active') or (
+                        action == 'calibration_preview' and snapshot.get('mode') != 'locate'):
+                    raise QualityError('local_locate_required')
+                result = self.queue(state, controller, now, action, 'off', [0, 0, 0])
+                if action == 'calibration_preview':
+                    state['command']['calibration'] = body['calibration']
+                    result['calibration'] = body['calibration']
             elif action == 'calibrate':
                 self.require_ready(state, now, body)
                 self.require_session(state, controller, now, body)
@@ -248,13 +299,18 @@ class QualityService:
             raise QualityError('controller_busy')
         if body.get('session_id') != state['session_id']:
             raise QualityError('stale_session')
-        if state['control_expires'] <= now:
+        if not state['local_execution'] and state['control_expires'] <= now:
             raise QualityError('lease_expired')
 
     def start(self, state, controller, now, body):
         self.require_ready(state, now, body)
-        if state['session_id'] and state['controller'] != controller:
+        if state['session_id'] or state['local_possible_until'] is not None:
             raise QualityError('controller_busy')
+        local_test = body.get('local_test', False)
+        if local_test and not (state['snapshot'] or {}).get('supports_local_test'):
+            raise QualityError('firmware_incompatible')
+        state['local_test'] = local_test
+        state['local_execution'] = False
         state['session_id'] = secrets.token_hex(16)
         state['session_started'] = time.time()
         state['session_ended'] = None
@@ -263,12 +319,21 @@ class QualityService:
         state['device_confirmed'] = False
         state['interrupted'] = False
         state['requests'].clear()
-        return self.queue(state, controller, now, 'start', 'off', [0, 0, 0])
+        result = self.queue(state, controller, now, 'start', 'off', [0, 0, 0])
+        state['command']['local_test'] = local_test
+        result['local_test'] = local_test
+        return result
 
     def mode(self, state, controller, now, body):
         self.require_ready(state, now, body)
         self.require_session(state, controller, now, body)
-        state['control_expires'] = now + CONTROL_LEASE_S
+        if state['local_test'] and body['mode'] not in LOCAL_MODES:
+            raise QualityError('local_mode_forbidden')
+        if body['mode'] == 'breath' and (not state['local_test'] or
+                not (state['snapshot'] or {}).get('supports_breath')):
+            raise QualityError('local_test_required')
+        if not state['local_execution']:
+            state['control_expires'] = now + CONTROL_LEASE_S
         if body['mode'] == 'locate' and not (state['snapshot'] or {}).get('supports_locate'):
             raise QualityError('firmware_incompatible')
         if body['mode'] == 'follow' and not (state['snapshot'] or {}).get('supports_follow'):
@@ -292,10 +357,13 @@ class QualityService:
         # Stop is always accepted: an offline or wedged device must still be asked
         # to go dark, and the browser lease is dropped either way.
         session = state['session_id']
-        if session and state['controller'] not in (None, controller):
-            raise QualityError('controller_busy')
+        # Device ownership was authorized by command(); a new login may stop,
+        # but require_session still prevents it from taking over other controls.
+        possible_until = state['local_possible_until']
         result = self.queue(state, controller, now, 'stop', 'off', [0, 0, 0], session_id=session)
         self.end_session(state, interrupted=False)
+        # Releasing the controller is not evidence that the device stopped.
+        state['local_possible_until'] = possible_until
         result['session_id'] = session
         result['online'] = self.online(state, now)
         return result
@@ -321,7 +389,8 @@ class QualityService:
             'queued_at': now, 'delivered_at': None, 'status': 'queued'}
         return {'id': state['sequence'], 'action': action, 'mode': mode, 'color': color,
                 'status': 'queued', 'session_id': state['command']['session_id'],
-                'lease_ms': max(0, int((state['control_expires'] - now) * 1000))}
+                'lease_ms': int(CONTROL_LEASE_S * 1000) if state['local_execution'] else
+                            max(0, int((state['control_expires'] - now) * 1000))}
 
     # ---- device bridge --------------------------------------------------
 
@@ -340,7 +409,13 @@ class QualityService:
             if state['boot_id'] != boot:
                 had_session = bool(state['session_id'])
                 state['boot_id'] = boot
-                state['command'] = None
+                pending = state['command']
+                if pending is not None and pending['action'] == 'stop' and pending['status'] == 'queued':
+                    pending['boot_id'] = boot
+                    pending['delivered_at'] = None
+                    pending.pop('delivered_sequence', None)
+                else:
+                    state['command'] = None
                 self.end_session(state, interrupted=had_session)
             elif state['snapshot'] and snapshot['snapshot_sequence'] <= state['snapshot']['snapshot_sequence']:
                 raise QualityError('stale_snapshot')
@@ -354,8 +429,17 @@ class QualityService:
                     (snapshot['session_id'] == command['session_id'] or
                      command['action'] == 'stop' or snapshot['ack_status'] == 'rejected')):
                 command['status'] = snapshot['ack_status']
+                if command['action'] == 'stop' and snapshot['ack_status'] == 'executed':
+                    state['local_possible_until'] = None
+                if command['action'] == 'start' and snapshot['ack_status'] == 'rejected':
+                    state['local_possible_until'] = None
+                if (state['local_test'] and snapshot['ack_status'] == 'rejected' and
+                        not snapshot.get('local_remaining_ms') and snapshot['mode'] == 'off'):
+                    state['local_execution'] = False
             if state['session_id'] and snapshot['session_id'] == state['session_id'] and snapshot['active']:
                 state['device_confirmed'] = True
+                if state['local_test'] and snapshot.get('local_test'):
+                    state['local_execution'] = True
             if (state['session_id'] and snapshot['session_id'] == state['session_id'] and
                     snapshot.get('interrupted') and
                     (state['device_confirmed'] or
@@ -364,8 +448,25 @@ class QualityService:
                 self.end_session(state, interrupted=True)
                 if command is not None and command['status'] == 'queued':
                     command['status'] = 'expired'
+            if (state['session_id'] and state['local_execution'] and
+                    snapshot['session_id'] == state['session_id'] and not snapshot['active'] and
+                    command is not None and snapshot['ack_id'] >= command['id']):
+                self.end_session(state, interrupted=bool(snapshot.get('interrupted')))
+            # Only a newly accepted idle snapshot after the last possible local
+            # execution window releases a lost start; missing ACK is not a veto.
+            if (state['local_possible_until'] is not None and
+                    now >= state['local_possible_until'] and not snapshot['active'] and
+                    not snapshot.get('local_remaining_ms') and snapshot['mode'] == 'off'):
+                if state['session_id']:
+                    self.end_session(state, interrupted=bool(snapshot.get('interrupted')))
+                else:
+                    state['local_possible_until'] = None
+                if command is not None and command['status'] == 'queued' and command['action'] != 'stop':
+                    command['status'] = 'expired'
             self.expire(state, now)
             lease_ms = max(0, int((state['control_expires'] - now) * 1000)) if state['session_id'] else 0
+            if state['session_id'] and state['local_execution']:
+                lease_ms = int(CONTROL_LEASE_S * 1000)
             if snapshot['active'] or (snapshot.get('interrupted') and state['session_id']):
                 logging.getLogger('piano.quality').warning(
                     'quality timing device=%s seq=%s active=%s interrupted=%s device_lease=%s server_lease=%s ack=%s',
@@ -376,13 +477,20 @@ class QualityService:
                 fresh = now - command['queued_at'] < DELIVERY_WINDOW_S
                 owned = command['action'] == 'stop' or (
                     state['session_id'] == command['session_id'] and lease_ms > 0)
-                if fresh and owned:
+                if (fresh or command['action'] == 'stop') and owned:
                     deliver = {'id': command['id'], 'action': command['action'],
                                'mode': command['mode'], 'color': command['color'],
                                'session_id': command['session_id'] or ''}
+                    deliver['deadline_ms'] = max(0, min(DEVICE_DEADLINE_MAX_MS, int((command['queued_at'] + DELIVERY_WINDOW_S - now) * 1000)))
+                    if command['action'] == 'start':
+                        deliver['local_test'] = command.get('local_test', False)
+                        if deliver['local_test'] and state['local_possible_until'] is None:
+                            state['local_possible_until'] = command['queued_at'] + DELIVERY_WINDOW_S + LOCAL_RUN_S
+                    if command['action'] == 'brightness':
+                        deliver['brightness'] = command['brightness']
                     if command['mode'] == 'locate':
                         deliver['targets'] = command['targets']
-                    if command['action'] == 'calibrate':
+                    if command['action'] in ('calibrate', 'calibration_preview'):
                         deliver['calibration'] = command['calibration']
                     command['delivered_at'] = now
                     command['delivered_sequence'] = snapshot['snapshot_sequence']

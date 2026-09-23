@@ -1,0 +1,118 @@
+"""A burst of device sync timeouts must not eat a live remote session or its commands.
+
+0913 night: status=-4 sync timeouts (~2.2 s each) came in runs; with a 3 s delivery
+window the "start" command expired before the device could fetch it. The firmware
+now keeps its lease for LINK_GRACE_S after the last successful sync; the server keeps
+a queued command deliverable for the same window while the browser still holds the
+session. Beyond it the command expires and is never delivered late.
+
+0923: the phone running the browser is often on the same bad Wi-Fi as the piano, so
+the browser<->server leg (CONTROL_LEASE_S) needs the same burst tolerance as the
+device<->server leg above. Grace is measured from the browser's last successful
+renewal reaching the server, mirroring the firmware/LINK_GRACE_S shape.
+"""
+from test_quality_api import Clock, DEVICE, snapshot
+from app.quality_api import Command, Snapshot
+from app.quality_service import CONTROL_LEASE_S, DELIVERY_WINDOW_S, LINK_GRACE_S, QualityService
+
+BURST_S = 3 * 2.7  # three consecutive 2.2 s timeouts with the 0.5 s sync period
+
+
+def setup(tmp_path):
+    clock = Clock()
+    service = QualityService(tmp_path / 'burst.db', clock)
+    service.bind('alice', DEVICE)
+    body = snapshot(supports_locate=True, input_connected=True)
+
+    def sync(**changes):
+        body.update(changes)
+        body['snapshot_sequence'] += 1
+        return service.sync(DEVICE, Snapshot.model_validate(body).model_dump())
+
+    def command(action, **changes):
+        state = service.state(DEVICE)
+        payload = dict(action=action, request_id=f'r{state["sequence"] + 1}',
+                       boot_id='boot1', session_id=state['session_id'], **changes)
+        return service.command('alice', DEVICE, 'browser', Command.model_validate(payload).model_dump())
+
+    def browser_holds_session(seconds):
+        # The page renews every 0.5 s over its own (healthy) connection.
+        steps = int(seconds / 0.5)
+        for _ in range(steps):
+            clock.advance(0.5)
+            assert command('renew')['status'] == 'renewed'
+        clock.advance(seconds - steps * 0.5)
+
+    sync()
+    return service, clock, command, sync, browser_holds_session
+
+
+def test_windows_match_the_firmware_grace():
+    assert DELIVERY_WINDOW_S == LINK_GRACE_S == CONTROL_LEASE_S == 10.0
+    assert BURST_S < LINK_GRACE_S
+
+
+def test_start_survives_a_burst_and_is_delivered_once_the_link_recovers(tmp_path):
+    service, clock, command, sync, hold = setup(tmp_path)
+    start = command('start')
+    hold(BURST_S)  # device cannot reach the server at all
+    reply = sync()
+    assert reply['command'] is not None, 'start expired during a sync-timeout burst'
+    assert reply['command']['id'] == start['id'] and reply['command']['action'] == 'start'
+    assert reply['lease_ms'] > 0 and reply['session_id'] == start['session_id']
+    assert 0 < reply['command']['deadline_ms'] <= 3000
+    sync(active=True, session_id=start['session_id'], ack_id=start['id'], ack_status='executed')
+    state = service.status('alice', DEVICE, 'browser')
+    assert state['device_confirmed'] and state['command']['status'] == 'executed'
+
+
+def test_command_queued_mid_session_survives_a_burst(tmp_path):
+    service, clock, command, sync, hold = setup(tmp_path)
+    start = command('start')
+    sync()
+    sync(active=True, session_id=start['session_id'], ack_id=start['id'], ack_status='executed')
+    locate = command('mode', mode='locate', color=[12, 12, 12], targets=[60])
+    hold(BURST_S)
+    reply = sync(active=True)
+    assert reply['command']['id'] == locate['id'] and reply['command']['targets'] == [60]
+    # The device's own lease rode out the burst, so the session is untouched.
+    state = service.status('alice', DEVICE, 'browser')
+    assert state['session_id'] == start['session_id'] and not state['interrupted']
+
+
+def test_command_beyond_the_grace_expires_and_is_never_delivered_late(tmp_path):
+    service, clock, command, sync, hold = setup(tmp_path)
+    start = command('start')
+    hold(DELIVERY_WINDOW_S)
+    reply = sync()
+    assert reply['command'] is None
+    assert service.state(DEVICE)['command']['status'] == 'expired'
+    assert service.state(DEVICE)['command']['id'] == start['id']
+    clock.advance(1)
+    assert sync()['command'] is None
+
+
+def test_browser_renewal_survives_a_burst_of_lost_requests(tmp_path):
+    # Mirror image of the device-leg burst tests above: this time the DEVICE syncs
+    # fine throughout, but the BROWSER's own renew calls are the ones timing out
+    # (same bad Wi-Fi on the phone). A burst under CONTROL_LEASE_S must not drop
+    # the session, exactly like a device-side sync burst under LINK_GRACE_S.
+    service, clock, command, sync, hold = setup(tmp_path)
+    start = command('start')
+    sync(active=True, session_id=start['session_id'], ack_id=start['id'], ack_status='executed')
+    clock.advance(BURST_S)  # no renew reaches the server during the burst
+    state = service.status('alice', DEVICE, 'browser')
+    assert state['session_id'] == start['session_id'], 'a browser-leg burst under the grace dropped the session'
+    assert not state['interrupted']
+    renewed = command('renew')
+    assert renewed['status'] == 'renewed', 'the link recovered; renewal must still land on the same session'
+
+
+def test_grace_does_not_outlive_the_browser(tmp_path):
+    # The grace covers the device link only. If the page stops renewing, the
+    # control lease still ends after CONTROL_LEASE_S and nothing is delivered.
+    service, clock, command, sync, hold = setup(tmp_path)
+    command('start')
+    clock.advance(CONTROL_LEASE_S + 1)
+    reply = sync()
+    assert reply['command'] is None and reply['lease_ms'] == 0 and reply['session_id'] == ''
