@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>钢琴提示灯：洞洞板最小实验</title><style>body{font:16px/1.7 system-ui,sans-serif;color:#243041;background:#f5f6f8;margin:0}main{max-width:1080px;margin:auto;padding:28px}h1{font-size:26px}h2{font-size:21px;margin-top:30px}.note{background:#fff4d9;padding:16px;border-left:4px solid #926000}table{border-collapse:collapse;width:100%;background:white}th,td{border:1px solid #ccd2dc;padding:9px;text-align:left}th{background:#e9edf2}svg{width:100%;background:white;border:1px solid #ccd2dc}text{font-family:system-ui,sans-serif;font-size:15px}code{background:#e8edf2;padding:2px 5px}.scroll{overflow:auto}small{color:#576579}@media print{body{background:white}main{padding:0}h2{break-after:avoid}tr{break-inside:avoid}}</style></head><body><main>
+<h1>洞洞板最小实验：先验证 S3 能稳定控制灯带</h1><p>2026-09-07 · 替代定制PCB的第一版实验 · 不是长期产品或已实测接线认证</p>
+<div class="note"><b>范围：</b>只用外部5V驱动S3-Zero与灯带，不接钢琴USB、不接电脑USB。不处理市电接线。已有铁壳电源必须先具备绝缘外壳、端子防护、接地和应力释放；未落实则用合格封闭5V电源做实验。短期验证也不能省略这些条件。</div>
+<h2>1. 可复制给淘宝配单商家的清单</h2><p>同一家代配即可。数量含少量备用，不代表板上全部安装。直插件优先；没有合适型号时先确认，不能由商家随便换成HC系列。</p>
+<div class="scroll"><table><thead><tr><th>器件/规格</th><th>实际使用</th><th>建议购买</th><th>备注</th></tr></thead><tbody>
+<tr><td>SN74HCT125N，DIP-14直插</td><td>1颗</td><td>2颗</td><td>可换经核对的SN74AHCT125N；不能换74HC125/126</td></tr>
+<tr><td>DIP-14 IC座，7.62mm排距</td><td>1个</td><td>2个</td><td>脚距2.54mm；缺口方向与芯片一致</td></tr>
+<tr><td>330Ω，1/4W直插电阻</td><td>1只</td><td>10只或店铺最小包</td><td>输出串阻；不串在5V供电上</td></tr>
+<tr><td>10kΩ，1/4W直插电阻</td><td>3只</td><td>10只或最小包</td><td>输入下拉、输出端下拉、使能上拉</td></tr>
+<tr><td>100nF/≥25V，104直插陶瓷电容</td><td>1只</td><td>5只或最小包</td><td>紧靠芯片电源脚</td></tr>
+<tr><td>1000µF/10V或16V，105℃径向电解电容</td><td>1只</td><td>2只</td><td>灯带首端；注意极性，不要求焊在洞洞板上</td></tr>
+<tr><td>FR-4独立焊盘洞洞板，2.54mm，5×7cm</td><td>1块</td><td>1～2块</td><td>不是条形连通板；别买无铜焊盘塑料板</td></tr>
+<tr><td>1×40直排针，2.54mm；2.54mm短路帽</td><td>控制板信号接口及使能跳线</td><td>排针1条、帽2个</td><td>板上J1三针、J2两针、JP1两针；S3按需焊排针</td></tr>
+<tr><td>短绝缘硬铜跳线，约0.4～0.6mm导体</td><td>若干短段</td><td>1小包或短卷</td><td>背面连接；不要拿它给整条灯带供电</td></tr>
+<tr><td>信号用短连接线/母头杜邦线</td><td>GPIO及低电流信号</td><td>1小包，已有不买</td><td>灯带电源与S3电源采用焊接线或可靠端子，不走松动杜邦链</td></tr>
+<tr><td>同电位分线端子：每组至少5个接线位，适配20AWG、额定≥5A</td><td>正负各1组</td><td>2组</td><td>组内连通、两组绝缘；普通多位端子排可能不是同电位</td></tr>
+<tr><td>带绝缘外壳的直流保险丝座＋匹配保险丝</td><td>输入1套</td><td>已有先核对，不重复买</td><td>核对直流额定/线径；已有T3A慢熔为低负载实验候选，非USB限流器</td></tr>
+<tr><td>20AWG红黑铜线、热缩管、M3绝缘柱和螺丝</td><td>按摆放长度，柱4个</td><td>按缺口补齐</td><td>正负成对布线；底面垫高，不能直接放金属面</td></tr>
+</tbody></table></div>
+<p><b>已有不买：</b>S3-Zero、5V/4A电源、2米288颗灯带。USB-TTL已有则复用，必须3.3V逻辑，只接GND/TX/RX。<b>这次不买：</b>反接MOS、载板稳压器、USB开关、PCB、额外主控。取消自动反接保护意味着每次断电接线并先核对极性，不是接反也安全。</p>
+<h2>2. 总体接法：大电流绕开洞洞板</h2>
+<svg viewBox="0 0 1000 350" role="img" aria-label="低压供电与信号连接示意">
+<g fill="#e9edf2" stroke="#526174"><rect x="20" y="50" width="150" height="90"/><rect x="230" y="40" width="190" height="60"/><rect x="230" y="150" width="190" height="60"/><rect x="510" y="40" width="190" height="90"/><rect x="510" y="200" width="190" height="90"/><rect x="800" y="80" width="170" height="180"/></g>
+<g fill="#243041"><text x="35" y="80">安全封装5V电源</text><text x="35" y="107">输入先过保险丝</text><text x="250" y="75">+5V同电位分线组</text><text x="250" y="185">GND同电位分线组</text><text x="530" y="75">S3-Zero</text><text x="530" y="103">5V / GND / GPIO4</text><text x="530" y="235">洞洞板＋HCT125</text><text x="530" y="263">仅信号与小电流</text><text x="815" y="115">灯带首端DIN</text><text x="815" y="145">5V/GND首尾补电</text><text x="815" y="178">首端并1000µF</text><text x="815" y="210">只接一根DATA</text></g>
+<g stroke="#526174" stroke-width="2" fill="none"><path d="M170 70H230M170 120H195V180H230M420 70H510M420 180H470V115H510M470 180V270H510M440 70V220H510M700 85H750V65H880V80M420 70H440M420 180H460V320H930V260M650 130V200M700 245H770V125H800"/></g></svg>
+<p>图为连接关系，不按比例。S3的3V3不用接灯带。首尾补电来自同一保护后的5V，不并接两路不同电源。数据线尽量短（先控制在约20cm内）并伴随地线。</p>
+<h2>3. 洞洞板正面摆放建议</h2><p>下面是<b>从元件面看</b>的功能摆放，不是钻孔坐标模板。S3首轮放板外固定，用短线连接，避免先做专用模块封装。芯片座置中、缺口向上，左边输入、右边输出，去耦靠近芯片，底部留接线空间。</p>
+<svg viewBox="0 0 880 420" role="img" aria-label="元件面布局及DIP14引脚">
+<defs><pattern id="holes" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="9" cy="9" r="2" fill="#b5bdc7"/></pattern></defs><rect x="20" y="20" width="840" height="380" rx="8" fill="url(#holes)" stroke="#526174"/>
+<rect x="335" y="80" width="160" height="255" fill="#e9edf2" stroke="#526174"/><path d="M395 80Q415 110 435 80" fill="none" stroke="#526174"/>
+<g fill="#243041"><text x="370" y="180">HCT125</text><text x="377" y="205">IC座</text><text x="280" y="118">1 /OE</text><text x="280" y="150">2 IN</text><text x="280" y="182">3 OUT</text><text x="300" y="214">4</text><text x="300" y="246">5</text><text x="300" y="278">6</text><text x="263" y="310">7 GND</text><text x="510" y="118">14 +5V</text><text x="510" y="150">13</text><text x="510" y="182">12</text><text x="510" y="214">11</text><text x="510" y="246">10</text><text x="510" y="278">9</text><text x="510" y="310">8</text><text x="50" y="80">J1：+5V / GND / GPIO4</text><text x="50" y="160">R2：输入10k下拉</text><text x="50" y="245">JP1：1脚与GND</text><text x="50" y="275">套帽使能，拆帽禁用</text><text x="600" y="75">C1：100nF</text><text x="600" y="100">14脚到7脚，短回路</text><text x="600" y="185">R1：330Ω串阻</text><text x="600" y="215">J2：DATA / GND</text><text x="600" y="250">R3：DATA端10k下拉</text><text x="50" y="365">/OE禁用默认值：另用10k从1脚拉到5V（R4，见下方补充）</text></g></svg>
+<h3>使能跳线版本：追加一只10k，不追加新品种</h3><p>本图选用更明确的实验控制：<b>R4=10k从1脚上拉到5V，JP1短接1脚与GND才使能输出</b>。所以10k实际用量是<b>3只</b>（输入下拉、输出下拉、使能上拉），购买10只足够。上电先不装JP1，确认固件初始化后再使能；不要让5V上拉的/OE直接接S3 GPIO。输出下拉在禁用时把DIN拉低，但不会抹掉灯带之前锁存的颜色。</p>
+<h2>4. 背面焊接：按引脚号连，不凭左右猜</h2><p><b>翻到背面后左右镜像：</b>缺口仍朝上时，右侧从上到下为1～7，左侧从上到下为14～8。焊前用记号笔标1脚。不要复制正面图的左右位置到焊接面。</p>
+<table><thead><tr><th>网络</th><th>必须连通的点</th></tr></thead><tbody>
+<tr><td>+5V</td><td>J1电源正、14脚、4/10/13脚、C1一端、R4一端</td></tr>
+<tr><td>GND</td><td>J1地、J2地、7脚、5/9/12脚、C1另一端、R2/R3下拉端、JP1地端</td></tr>
+<tr><td>输入</td><td>GPIO4、2脚、R2另一端</td></tr>
+<tr><td>输出</td><td>3脚→R1→J2.DATA；R3从J2.DATA到地</td></tr>
+<tr><td>使能</td><td>1脚、R4另一端、JP1另一端；帽拔掉禁用，套上使能</td></tr>
+<tr><td>不用的输出</td><td>6/8/11脚留空，不接地、不接5V</td></tr>
+</tbody></table>
+<p>两三个相邻孔可用元件脚折弯跨接；较长距离用绝缘硬线贴背面走，交叉处保持绝缘。<b>不要堆长锡桥代替铜导体。</b>普通独立焊盘板不可能完全不接线；条形铜带板能少接线但必须切断指定铜条，初学第一版更容易误短路，因此不优先。</p>
+<h2>5. 第一次上电</h2><ol><li>不插芯片、不接S3/灯带，断电检查每条网络；确认5V与GND无持续短路。电解充电会影响蜂鸣档，不能仅凭瞬间响声定性。</li><li>先测供电极性和电压，再断电装芯片，核对缺口及电解正负。底面垫高，不裸放金属面。</li><li>预先给S3装测试固件：GPIO4先低、发送288颗全灭；默认单颗低亮，不提供整条白色测试入口。未有固件，本页面不算已完成测试。</li><li>断电接好外供，电脑USB/钢琴USB均不接；JP1先不装。通电确认板卡和5V正常，然后使能并重复发送全灭帧。</li><li>先一颗10%亮度，再3颗，再10颗；确认没有错色、闪烁、复位。不能把“不亮”直接归因库问题，先查电源、地、芯片方向及DIN/DO。</li><li>逐帧限流首轮可设1A灯带估算预算（含288颗的保守静态项约0.288A）；模型不是实测保护。后续测试再提高预算，不凭4A电源就全亮。</li><li>电流表只能正确串入回路、用匹配量程和表笔插孔，绝不能电流档跨接5V/GND；优先使用额定合适的串联直流功率表。异常发热/异味/反复复位立即断电。</li></ol>
+<h2>6. 这一版的边界</h2><p>无自动反接保护、无USB主机供电保护、无成品外壳认证。供电接线、保险丝与绝缘不能因为短期实验而省掉。HTML是静态布局/连接示意，没有ERC/DRC、没有PCB、没有浏览器视觉验收或硬件实测。</p>
+<p>HCT125依据：<a href="https://www.ti.com/product/SN74HCT125">TI产品页</a>；<a href="https://lcsc.com/product-detail/Buffers-Drivers_Texas-Instruments-SN74HCT125N_C154102.html">SN74HCT125N / C154102</a>。淘宝商品型号、品牌与库存需下单前核对。</p>
+</main></body></html>
