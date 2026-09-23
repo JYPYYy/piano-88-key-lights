@@ -1,3 +1,6 @@
+import {nominalCentres} from './free-play.mjs';
+import {calibratedCentres} from './light-calibration.mjs';
+
 // 灯键对位校准的测量与估计。
 //
 // 思路：随机点亮一个键，请人按他看到亮的那个键，记下（点亮键，实际按下键）。
@@ -9,7 +12,7 @@
 // 三条不能让步的规矩：
 //   1. 样本不够、或人按得本身就不一致时，只报"测不出来"，绝不硬给一个偏移。
 //   2. 偏移估计用中位数而不是平均数：人总会偶尔按错，一两个离谱值不能带跑整体。
-//   3. 只有实测能把正确率提上去才建议采纳，提不上去就照实说没用。
+//   3. 同批样本只给拟合候选；校准效果必须由独立新一轮实测证明。
 
 // 低于这个样本数不给结论。每个区段至少要有几个点才谈得上拟合。
 export const MIN_SAMPLES = 12;
@@ -147,13 +150,11 @@ export function findBreak(points) {
   return best;
 }
 
-// 未校准时的默认对应：每键两灯，从高音端数起。页面上写着的三个锚点都对得上——
-// C8→0/1、C4→96/97、A0→174/175。校准应用之后设备会改用 3/4 灯，这条就不准了，
-// 所以它只用来把"接点在第几个键"翻译成"接点在第几颗灯"，好让人拿着灯带去核对
-// 焊点是不是真在那儿。**不用来写设备配置**——那要用设备自己的锚点几何。
-export function ledIndexForKey(midi) {
+// LED-centre index (zero based), not a two-LED MIDI slot or an offset conversion.
+// Without an explicitly supplied calibration this is only nominal high-first geometry.
+export function ledIndexForKey(midi, calibration = null, highFirst = true) {
   if (!Number.isInteger(midi) || midi < 21 || midi > 108) return null;
-  return (108 - midi) * 2;
+  return (calibration ? calibratedCentres(calibration) : nominalCentres(highFirst))[midi - 21];
 }
 
 // 分三段各报一个中位偏移。人坐在中间，左右两端看过去本来就容易偏，
@@ -230,11 +231,11 @@ export function summarise(session) {
       bands: bands(points),
       breakAtLed: ledIndexForKey(split.at),
       reason: `不是整条平移：大约在第 ${split.at - 20} 键处断开` +
-              `（按未校准的每键两灯换算，约在第 ${ledIndexForKey(split.at)} 颗灯附近，` +
-              `拿着灯带能核对焊点在不在那儿）；之前偏 ` +
+              `（仅按未校准高音端优先几何估算，约在第 ${ledIndexForKey(split.at).toFixed(1)} 颗灯附近，` +
+              `灯号从 0 起；方向或校准不同需另算，须实物核对）；之前偏 ` +
               `${Math.round(split.before)} 键、之后偏 ${Math.round(split.after)} 键` +
               `（跳了 ${Math.abs(Math.round(split.after - split.before))} 键）。` +
-              '灯带接过一段、接点两边间距不同，就是这个样子。单一偏移填不平，' +
+              '这是偏移跳变候选，不证明灯带接点或视差原因。单一偏移填不平，' +
               '要按键逐个补偏移',
     };
   }
@@ -257,8 +258,7 @@ export function summarise(session) {
   };
 }
 
-// 用同一批样本估算"如果把偏移改成 candidate，正确率会变成多少"。
-// 只有真的提高才建议采纳；这一步防止把一个看起来合理却没用的偏移写进设备。
+// Same-batch fit score only: it cannot establish post-calibration visual improvement.
 export function projectedAccuracy(session, candidateOffsetKeys) {
   const answered = session.samples.filter(s => s.pressed !== null);
   if (!answered.length) return 0;
@@ -275,11 +275,11 @@ export function recommendation(session) {
   const after = projectedAccuracy(session, summary.offsetKeys);
   return {
     ...summary, before, after,
-    apply: after > before,
-    reason: after > before
-      ? `${summary.reason}；按此校准后正确率由 ${(before * 100).toFixed(0)}% 提升到 ` +
-        `${(after * 100).toFixed(0)}%`
-      : `${summary.reason}；但按此校准正确率并不提高（${(before * 100).toFixed(0)}% → ` +
-        `${(after * 100).toFixed(0)}%），不建议采纳`,
+    apply: false,
+    candidate: after > before && !summary.stretched,
+    evidence: 'same_batch_fit',
+    reason: `${summary.reason}；同批样本拟合命中率 ${(before * 100).toFixed(0)}% → ` +
+      `${(after * 100).toFixed(0)}%，不是校准后实测改善。` +
+      '先预览候选，再用独立新一轮、相同坐姿和照明实测复验；不能把 MIDI 键差直接当灯珠 offset 写入。',
   };
 }

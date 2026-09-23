@@ -16,6 +16,8 @@
 // 页面才能说"这一组 6 个音，灯上只看得到 4 个"。与服务端 notes 上限一致。
 #define QUALITY_FOLLOW_MAX_GROUP_NOTES 16
 #define QUALITY_LEASE_US 3000000ULL
+#define QUALITY_LOCAL_TEST_US 60000000ULL
+#define QUALITY_BREATH_PERIOD_US 4000000ULL
 #define QUALITY_SCAN_STEP_US 250000ULL
 #define QUALITY_RANDOM_STEP_US 500000ULL
 
@@ -29,7 +31,8 @@ typedef enum
     QUALITY_KEY_SCAN,
     QUALITY_RANDOM_COLOR,
     QUALITY_LOCATE,
-    QUALITY_FOLLOW      // 目标由设备按曲子推进，渲染与固定定位一致
+    QUALITY_FOLLOW,     // 目标由设备按曲子推进，渲染与固定定位一致
+    QUALITY_BREATH
 } quality_mode_t;
 
 // 一个键或一个踏板的观测结果。messages 是收到的消息条数，
@@ -55,14 +58,14 @@ typedef struct
     uint8_t channel;
     uint64_t last_request;
     uint64_t lease_until;
-    uint64_t stop_at;       // 兼容报告字段，恒为0：无人工时间上限。
+    uint64_t stop_at;       // 本地测试 start 执行后的绝对期限；参数更新不续时。
     uint64_t last_tick;
     uint32_t random_seed;
     uint32_t max_held;
     practice_input_sequence_t input;
     quality_control_t keys[QUALITY_KEYS];
     quality_control_t pedals[3];
-    uint64_t light_until;  // 保留结构兼容，恒为0；灯输出只受安全租约约束。
+    uint64_t light_until;  // 保留结构兼容，恒为0；期限统一由 lease_until/stop_at 管。
     bool high_first;       // 灯带 DIN 从高音端 C8 起，与 piano_light_frame 的方向一致
     uint8_t target_count;
     uint8_t target_notes[QUALITY_LOCATE_MAX_TARGETS];
@@ -71,7 +74,23 @@ typedef struct
     uint8_t follow_notes;    // 这一组实际有几个音，可能多于灯点得出的数量
     uint16_t follow_wrong;       // 当前这一组按错几次，换组归零
     uint16_t follow_wrong_total; // 本次跟弹累计按错几次
+    bool local_test;       // 仅本次启动显式选择；不保存到持久配置。
+    uint8_t brightness;    // 独立输出亮度，修改不重启模式或跟弹。
+    uint8_t actual_brightness; // 输入 owner 最近成功提交帧的最大通道值，非光学测量。
+    bool calibration_preview;
+    uint64_t rmt_last_us;
+    uint64_t rmt_max_us;
+    uint32_t rmt_failures;
+    uint32_t rmt_skipped;
+    uint64_t input_to_submit_last_us;
+    uint64_t input_to_submit_max_us;
 } quality_check_t;
+
+bool quality_check_start_local(quality_check_t *check, uint64_t request, uint64_t epoch,
+                               uint64_t sequence, uint64_t now, uint8_t cable,
+                               uint8_t channel, bool high_first, bool local_test);
+bool quality_check_brightness(quality_check_t *check, uint64_t request, uint8_t level,
+                              uint64_t now);
 
 void quality_check_init(quality_check_t *check);
 // epoch/sequence 必须取自本机输入 owner 的同一份快照，不能用服务器回传的旧值。

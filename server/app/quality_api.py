@@ -58,7 +58,9 @@ class LightCalibration(BaseModel):
 
 class Command(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
-    action: Literal['start', 'stop', 'renew', 'mode', 'calibrate']
+    action: Literal['start', 'stop', 'renew', 'mode', 'calibrate', 'brightness', 'calibration_preview', 'calibration_restore']
+    local_test: bool = False
+    brightness: Annotated[int, Field(ge=0, le=MAX_LEVEL)] | None = None
     calibration: LightCalibration | None = None
     request_id: Token | None = None
     boot_id: Token | None = None
@@ -70,7 +72,17 @@ class Command(BaseModel):
 
     @model_validator(mode='after')
     def validate_targets(self):
-        if (self.action == 'calibrate') != (self.calibration is not None):
+        if self.action in ('calibration_preview', 'calibration_restore') and (self.mode != 'off' or self.targets):
+            raise ValueError('calibration operations do not switch modes')
+        if self.local_test and self.action != 'start':
+            raise ValueError('local_test only applies to start')
+        if (self.action == 'brightness') != (self.brightness is not None):
+            raise ValueError('brightness requires an exclusive level')
+        if self.action == 'brightness' and (self.mode != 'off' or self.targets):
+            raise ValueError('brightness does not switch mode')
+        if self.mode == 'breath' and self.action != 'mode':
+            raise ValueError('breath requires mode command')
+        if (self.action in ('calibrate', 'calibration_preview')) != (self.calibration is not None):
             raise ValueError('calibrate requires calibration exclusively')
         if self.mode == 'locate':
             if self.action != 'mode' or not self.targets or len(set(self.targets)) != len(self.targets):
@@ -207,6 +219,17 @@ class FollowProgress(BaseModel):
         return self
 
 
+class SoftwareTiming(BaseModel):
+    """Same-device software timestamps, never optical latency."""
+    model_config = ConfigDict(extra='forbid', strict=True)
+    rmt_last_us: Count
+    rmt_max_us: Count
+    rmt_failures: Count
+    rmt_skipped: Count
+    input_to_submit_last_us: Count
+    input_to_submit_max_us: Count
+
+
 class Snapshot(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     protocol: Literal[PROTOCOL]
@@ -220,6 +243,16 @@ class Snapshot(BaseModel):
     supports_locate: bool = False
     supports_calibration: bool = False
     supports_follow: bool = False
+    supports_local_test: bool = False
+    supports_brightness: bool = False
+    supports_breath: bool = False
+    supports_calibration_preview: bool = False
+    calibration_preview: bool = False
+    software_timing: SoftwareTiming | None = None
+    local_test: bool = False
+    local_remaining_ms: Annotated[int, Field(ge=0, le=60000)] = 0
+    brightness: Annotated[int, Field(ge=0, le=MAX_LEVEL)] = MAX_LEVEL
+    actual_brightness: Annotated[int, Field(ge=0, le=MAX_LEVEL)] = 0
     follow: FollowProgress | None = None
     live_input: LiveInput | None = None
     live_events: LiveEvents | None = None

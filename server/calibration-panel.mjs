@@ -4,6 +4,8 @@
 // 面板自己不写设备配置：它只给出测量结论，采纳与否由人决定，写入由设备侧校准模块负责。
 
 import {createSession, nextKey, record, recommendation, MIN_SAMPLES} from './calibration.mjs';
+import {allocateLightPixels} from './light-calibration.mjs';
+import {nominalCentres} from './free-play.mjs';
 
 // 存在本机，不上服务器：服务端的质检记录 schema 加不了字段（见 stop 里的说明）。
 const STORE_KEY = 'piano.calibration.lastReport';
@@ -13,10 +15,14 @@ const VERDICT_TEXT = {
   aligned: '已经对齐',
   inconsistent: '按得不一致',
   offset: '测到偏移',
-  segmented: '灯带中途断开',
+  segmented: '测到偏移跳变候选',
 };
 
-export function createCalibrationPanel({container, locate, noteName, document: doc = document}) {
+export function createCalibrationPanel({container, locate, noteName, sendCalibration, document: doc = document}) {
+  let previewState = null, previewLive = false, previewReady = false, previewBusy = false;
+  let previewRequest = null, previewGeneration = 0, previewIdentity = null;
+  let refreshDevicePreview = () => {};
+  let resetPreviewStatus = () => {};
   let session = null;
   let prompted = null;      // 当前点亮的键
   let baseline = null;      // 点亮那一刻的按下次数与按住状态，用来做增量检测
@@ -33,7 +39,9 @@ export function createCalibrationPanel({container, locate, noteName, document: d
   intro.textContent = '随机点亮一个键，请按你看到亮的那个键。' +
     '新版单个目标不借邻键；旧固件若看上去像亮了三个——按中间那个，并先核对固件版本。' +
     `至少 ${MIN_SAMPLES} 轮有效才出结论；看不清就跳过，跳过不算数但也不会算错。` +
-    '结论只是测量结果，是否采纳由你决定，本面板不会自己改设备配置。';
+    '3/4 指灯珠数量，不是琴键数。灯带约高 4cm 且朝人，仅凭高度不能推算视差；' +
+    '请保持实际弹奏坐姿、视线和照明，观察亮区中心，先测单键，再核对相邻黑白键与和弦。' +
+    '结论只是测量结果，同批拟合不是改善证据；微调后必须另开一轮复验。本面板不会自己改设备配置。';
   const prompt = doc.createElement('p');
   prompt.className = 'qc-calibrate-prompt';
   prompt.textContent = '尚未开始';
@@ -57,7 +65,148 @@ export function createCalibrationPanel({container, locate, noteName, document: d
   row.append(startBtn, skipBtn, stopBtn, copyBtn);
   card.append(title, intro, prompt, row, stats, verdict, copyNote);
   container.append(card);
+  mountLocalPreview();
   setRunning(false);
+
+  // 草稿计算始终只在浏览器；设备临时预览必须另点按钮，不写NVS。
+  function mountLocalPreview() {
+    const section = doc.createElement('details');
+    const heading = doc.createElement('summary');
+    heading.textContent = '校准草稿：浏览器几何预览 / 设备临时预览（不保存）';
+    const help = doc.createElement('p');
+    help.textContent = '默认预览未校准动态 3/4 灯。填写现有 anchors/offsets/width JSON 可预览旧校准；' +
+      'offset 单位为灯珠中心间距。此处不是设备当前配置；不会模拟未知安装尺寸或视差。';
+    const draft = doc.createElement('textarea');
+    draft.value = '';
+    draft.setAttribute('aria-label', '校准 JSON 草稿（留空使用未校准几何）');
+    const notes = doc.createElement('input'); notes.value = '60,61,64';
+    notes.setAttribute('aria-label', '预览 MIDI 键（逗号分隔）');
+    const direction = doc.createElement('input'); direction.type = 'checkbox'; direction.checked = true;
+    direction.setAttribute('aria-label', '高音端优先（仅未校准）');
+    const selected = doc.createElement('input'); selected.type = 'number'; selected.value = '60';
+    selected.setAttribute('aria-label', '微调 MIDI 键');
+    const delta = doc.createElement('input'); delta.type = 'number'; delta.step = '0.1'; delta.value = '0';
+    delta.setAttribute('aria-label', '在原 offset 上增加灯珠偏移');
+    const output = doc.createElement('p'); output.setAttribute('role', 'status');
+    const strip = doc.createElement('div');
+    strip.style && (strip.style.cssText = 'display:flex;gap:1px;overflow:auto;min-height:28px');
+    const render = () => {
+      try {
+        const config = draft.value.trim() ? JSON.parse(draft.value) : null;
+        const held = notes.value.split(',').map(n => Number(n.trim()));
+        const result = allocateLightPixels(config, held, direction.checked);
+        strip.textContent = '';
+        result.pixels.forEach((note, led) => {
+          const pixel = doc.createElement('span');
+          pixel.textContent = note === null ? '·' : '|';
+          pixel.title = `LED ${led}: ${note ?? '未点亮'}`;
+          if (pixel.style) pixel.style.cssText = `flex:0 0 5px;background:${note === null ? '#263442' : '#70e2d5'}`;
+          strip.append(pixel);
+        });
+        output.textContent = '本地预览（非设备回执）：' + Object.entries(result.counts).map(([n,c]) => `${n}: ${c} 灯`).join(' / ') +
+          (result.unrepresented.length ? `；未能显示：${result.unrepresented.join(',')}` : '');
+      } catch (error) { output.textContent = '草稿无效：' + error.message; strip.textContent = ''; }
+    };
+    const adjust = button('仅微调草稿并预览', () => {
+      try {
+        const note = Number(selected.value), change = Number(delta.value);
+        if (!Number.isInteger(note) || note < 21 || note > 108 || !Number.isFinite(change)) throw new Error('invalid_note_offset');
+        const centres = nominalCentres(direction.checked);
+        const config = draft.value.trim() ? JSON.parse(draft.value) :
+          {anchors: [centres[0], centres[39], centres[87]], width: 3, offsets: {}};
+        config.offsets = {...config.offsets, [note]: (config.offsets?.[note] ?? 0) + change};
+        allocateLightPixels(config, [note]);
+        draft.value = JSON.stringify(config);
+        render();
+      } catch (error) { output.textContent = '草稿无效：' + error.message; }
+    });
+    const compatibility = doc.createElement('p');
+    compatibility.textContent = '从空白开始微调会创建全局 3 灯的旧格式校准草稿；已校准仍只支持全局 3 或 4 灯，不会偷偷改为动态宽度。';
+    const label = (text, input) => {
+      const node = doc.createElement('label'); node.textContent = text; node.append(input); return node;
+    };
+    section.append(heading, help, draft, notes, direction, selected, delta,
+      button('仅刷新本地预览', render), adjust, compatibility, output, strip);
+    // Keep controls visibly labelled as well as accessible to screen readers.
+    section.append(label('MIDI 键（逗号分隔）', notes), label('高音端优先（仅未校准）', direction),
+      label('微调 MIDI 键', selected), label('增加 offset（灯珠）', delta));
+    const deviceStatus = doc.createElement('p');
+    deviceStatus.setAttribute('role', 'status');
+    const requestStatus = doc.createElement('p');
+    requestStatus.setAttribute('role', 'status');
+    resetPreviewStatus = () => { requestStatus.textContent = '设备或会话已变化，旧请求不作为当前回执。'; };
+    const allowed = action => typeof sendCalibration === 'function' && previewLive && previewReady &&
+      previewState?.supports_calibration_preview === true && previewState?.active === true &&
+      previewState?.local_test === true && (action !== 'calibration_preview' || previewState?.mode === 'locate');
+    const wireDraft = () => {
+      if (!draft.value.trim()) throw new Error('请填写明确的校准 JSON 草稿；空白几何不是设备当前配置');
+      const config = JSON.parse(draft.value);
+      const offsets = config.offsets;
+      if (!offsets || typeof offsets !== 'object') throw new Error('草稿需要 offsets');
+      if (Array.isArray(offsets) && offsets.length !== 88) throw new Error('offsets 数组需要88项');
+      if (!Array.isArray(offsets) && Object.keys(offsets).some(key => !/^\d+$/.test(key) || Number(key) < 21 || Number(key) > 108)) throw new Error('offsets 对象使用 MIDI 21–108');
+      const wire = {...config, offsets: Array.isArray(offsets) ? [...offsets] :
+        Array.from({length: 88}, (_, i) => offsets[i + 21] ?? 0)};
+      if (wire.offsets.some(value => typeof value !== 'number' || !Number.isFinite(value))) throw new Error('offsets 必须是有限数字');
+      // 保留草稿原格式；仅在命令边界将MIDI字典转换为协议88项数组。
+      allocateLightPixels({...wire, offsets: Object.fromEntries(wire.offsets.map((v, i) => [i + 21, v]))}, [60]);
+      return wire;
+    };
+    const request = async action => {
+      if (previewBusy || !allowed(action)) return;
+      let extra;
+      try { extra = action === 'calibration_preview' ? {calibration: wireDraft()} : {}; }
+      catch (error) { requestStatus.textContent = `草稿无效：${error.message}`; return; }
+      const generation = ++previewGeneration;
+      previewRequest = null;
+      previewBusy = true;
+      requestStatus.textContent = '正在发送临时校准请求；尚无设备回执。';
+      refreshDevicePreview();
+      try {
+        const result = await sendCalibration(action, extra);
+        if (generation !== previewGeneration) return;
+        if (result?.id == null) throw new Error('未收到命令编号，结果未知；请查看设备状态与操作反馈');
+        previewRequest = {id: result.id, action};
+        requestStatus.textContent = `请求 #${result.id} 已排队，等待设备执行；未写入NVS。`;
+      } catch (error) {
+        if (generation === previewGeneration) requestStatus.textContent = `请求失败或结果未知：${error.message}；不据此判定设备已恢复。`;
+      } finally {
+        if (generation === previewGeneration) { previewBusy = false; refreshDevicePreview(); }
+      }
+    };
+    const previewBtn = button('在设备临时预览草稿（不保存）', () => request('calibration_preview'));
+    const restoreBtn = button('恢复设备原校准（不写NVS）', () => request('calibration_restore'));
+    const deviceHelp = doc.createElement('p');
+    deviceHelp.textContent = '先开始本地质检并定位一个键，再显式发送草稿。预览仅在内存应用，不自动保存；停止、到期或切换模式后的恢复以设备回报为准。空白不会补造设备配置。';
+    refreshDevicePreview = () => {
+      previewBtn.disabled = previewBusy || !allowed('calibration_preview');
+      restoreBtn.disabled = previewBusy || !allowed('calibration_restore');
+      const state = previewState;
+      deviceStatus.textContent = !previewLive ? '设备校准状态未知（连接中断或尚无新快照），不能确认预览或恢复。'
+        : state?.supports_calibration_preview !== true ? '当前固件不支持临时校准预览，设备按钮不可用。'
+        : state.calibration_preview === true ? '设备回报：临时校准预览正在应用；实体灯位仍待人工确认，未写NVS。'
+        : state.calibration_preview === false ? '设备回报：未应用临时预览，使用原校准/默认映射；并未读取或补造原配置。'
+        : '设备未上报是否应用临时预览，状态未知。';
+      if (!previewRequest && !previewBusy && previewIdentity === null) requestStatus.textContent = '尚无当前设备请求回执。';
+      if (!previewLive && previewRequest) requestStatus.textContent = `请求 #${previewRequest.id} 的当前设备状态未知；此前回执不能证明现在仍在预览或已经恢复。`;
+      if (previewLive && previewRequest && state?.ack_id > previewRequest.id) {
+        requestStatus.textContent = `请求 #${previewRequest.id}：当前快照无匹配回执，以上方设备现状为准。`;
+      }
+      if (previewLive && previewRequest && state?.ack_id === previewRequest.id) {
+        if (state.ack_status === 'rejected') requestStatus.textContent = `设备拒绝请求 #${previewRequest.id}；当前映射以上方设备状态为准。`;
+        else if (state.ack_status === 'executed') {
+          const expected = previewRequest.action === 'calibration_preview';
+          requestStatus.textContent = state.calibration_preview === expected
+            ? `设备已确认${expected ? '临时预览' : '恢复原校准'} #${previewRequest.id}；实体效果待确认，未写NVS。`
+            : `设备已执行请求 #${previewRequest.id}，当前预览状态已变化；以上方最新回报为准。`;
+        }
+      }
+    };
+    section.append(deviceHelp, previewBtn, restoreBtn, requestStatus, deviceStatus);
+    card.append(section);
+    render();
+    refreshDevicePreview();
+  }
 
   // 上一次的结论：页面刷新、隔一阵回来都还在，省得重测一遍才知道上次量出了什么。
   lastReport = recall();
@@ -275,5 +424,20 @@ export function createCalibrationPanel({container, locate, noteName, document: d
     setRunning(Boolean(session) && prompted !== null);
   }
 
-  return {onSnapshot, setEnabled, card, dispose() { session = null; prompted = null; }};
+  function updateDevicePreview(snapshot, {live = false, ready = false, identity = null} = {}) {
+    if (identity !== previewIdentity) {
+      previewIdentity = identity;
+      previewGeneration++;
+      previewRequest = null;
+      previewBusy = false;
+      resetPreviewStatus();
+    }
+    previewState = snapshot;
+    previewLive = live;
+    previewReady = ready;
+    refreshDevicePreview();
+  }
+  return {onSnapshot, setEnabled, updateDevicePreview, card, dispose() {
+    session = null; prompted = null; previewGeneration++; previewBusy = false;
+  }};
 }

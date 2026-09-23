@@ -84,11 +84,12 @@ test('projected accuracy reports what the candidate offset would actually achiev
   assert.equal(projectedAccuracy(session, 0), 0);
 });
 
-test('a correction is recommended only when it measurably helps', () => {
+test('same-batch fit provides a candidate but never claims measured improvement', () => {
   const helps = recommendation(play(() => 2, 30));
-  assert.equal(helps.apply, true);
+  assert.equal(helps.apply, false);
+  assert.equal(helps.candidate, true);
   assert.equal(helps.after, 1);
-  assert.match(helps.reason, /提升到/);
+  assert.match(helps.reason, /不是校准后实测改善/);
 });
 
 test('a shift that would not improve accuracy is refused', () => {
@@ -157,9 +158,11 @@ test('整体平移时三段读数一致，不会看起来像断开', () => {
 // 这是这条结论唯一能被物理事实证伪的地方，比只说"第几个键"有用得多。
 test('接点同时用灯号报出来，锚点对得上页面写的那三个', async () => {
   const {ledIndexForKey} = await import('../calibration.mjs');
-  assert.equal(ledIndexForKey(108), 0, 'C8 → 灯 0/1');
-  assert.equal(ledIndexForKey(60), 96, 'C4 → 灯 96/97');
-  assert.equal(ledIndexForKey(21), 174, 'A0 → 灯 174/175');
+  assert.ok(Math.abs(ledIndexForKey(108) - 1.1923076923) < 1e-8);
+  assert.ok(Math.abs(ledIndexForKey(60) - 95.9615384615) < 1e-8);
+  assert.ok(Math.abs(ledIndexForKey(21) - 173.8076923077) < 1e-8);
+  assert.equal(ledIndexForKey(60, {anchors:[174.5,96.5,0.5],width:4}), 96.5);
+  assert.ok(Math.abs(ledIndexForKey(60, null, false) + ledIndexForKey(60) - 175) < 1e-8);
   assert.equal(ledIndexForKey(20), null);
   assert.equal(ledIndexForKey(109), null);
   assert.equal(ledIndexForKey(60.5), null);
@@ -168,7 +171,8 @@ test('接点同时用灯号报出来，锚点对得上页面写的那三个', as
 test('分段结论里带上接点的灯号', () => {
   const summary = summarise(play(lit => (lit < 72 ? 0 : 2), 40));
   assert.equal(summary.verdict, 'segmented');
-  assert.equal(summary.breakAtLed, (108 - summary.breakAtKey) * 2);
+  assert.ok(summary.breakAtLed >= 0 && summary.breakAtLed <= 175);
+  assert.match(summary.reason, /仅按未校准高音端优先几何/);
   assert.match(summary.reason, /颗灯附近/);
   // 用户说焊点大概在 0.5 m 处，144 灯/米 ≈ 第 72 颗灯。
   assert.ok(Math.abs(summary.breakAtLed - 72) <= 8, '灯号：' + summary.breakAtLed);

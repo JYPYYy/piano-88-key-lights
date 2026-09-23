@@ -49,8 +49,8 @@ typedef int esp_err_t;
 typedef struct { uint64_t request_id, load_id, input_epoch, sequence; bool confirm_released; uint64_t deadline_us; } piano_practice_request_t;
 typedef struct { void *context; bool (*connected)(void *, uint64_t); bool (*input)(void *, const practice_input_event_t *); void (*interrupted)(void *); } midi_host_input_ops_t;
 typedef struct { bool installed, announced; uint64_t epoch, sequence; struct { unsigned interface_number, endpoint_address, max_packet_size; } endpoint; midi_host_input_ops_t ops; } midi_host_input_t;
-typedef enum { QUALITY_LINK_START, QUALITY_LINK_STOP, QUALITY_LINK_MODE, QUALITY_LINK_CALIBRATE } quality_link_action_t;
-typedef struct { uint64_t id; quality_link_action_t action; quality_mode_t mode; uint8_t color[3]; char session_id[65]; uint64_t deadline_us; uint8_t target_count, target_notes[QUALITY_LOCATE_MAX_TARGETS]; piano_key_calibration_t calibration; } quality_link_command_t;
+typedef enum { QUALITY_LINK_START, QUALITY_LINK_STOP, QUALITY_LINK_MODE, QUALITY_LINK_CALIBRATE, QUALITY_LINK_BRIGHTNESS, QUALITY_LINK_CALIBRATION_PREVIEW, QUALITY_LINK_CALIBRATION_RESTORE } quality_link_action_t;
+typedef struct { uint64_t id; quality_link_action_t action; quality_mode_t mode; uint8_t color[3]; char session_id[65]; uint64_t deadline_us; uint8_t target_count, target_notes[QUALITY_LOCATE_MAX_TARGETS]; piano_key_calibration_t calibration; bool local_test; uint8_t brightness; } quality_link_command_t;
 static uint64_t clock_us = 100000;
 static unsigned step, clears, frames, calibration_calls;
 static bool busy, pending, ack, score_ready = true, fail_frame;
@@ -68,8 +68,14 @@ static int64_t esp_timer_get_time(void) { return (int64_t)clock_us; }
 static bool ota_update_busy(void) { return busy; }
 static void *heap_caps_malloc(size_t n, int caps) { (void)caps; return calloc(1,n); }
 static void heap_caps_free(void *p) { free(p); }
+static bool preview;
+static void piano_calibration_preview_end(void) {preview=false;}
+static bool piano_calibration_preview_active(void) {return preview;}
+static bool piano_calibration_preview(const piano_key_calibration_t *c) {(void)c;preview=true;return true;}
+typedef struct {uint64_t last_submit_to_complete_us,max_submit_to_complete_us;uint32_t submit_count,frame_count,failure_count,skipped_frame_count;} piano_lights_metrics_t;
+static void piano_lights_get_metrics(piano_lights_metrics_t *m) {memset(m,0,sizeof(*m));}
 static void piano_calibration_load(void) {}
-static bool piano_calibration_apply(const piano_key_calibration_t *c) { calibration_calls++; return piano_key_mapping_set(c); }
+static bool piano_calibration_apply(const piano_key_calibration_t *c) { calibration_calls++; bool ok=piano_key_mapping_set(c);if(ok)preview=false;return ok; }
 static int piano_lights_start(int order) { (void)order; return ESP_OK; }
 static int piano_lights_clear(void) { clears++; memset(displayed,0,sizeof(displayed)); return ESP_OK; }
 static int piano_lights_show_frame(const uint8_t *f) { frames++; if(fail_frame) return 99; memcpy(displayed,f,sizeof(displayed)); return ESP_OK; }
@@ -103,6 +109,37 @@ static void note(midi_host_input_t *h,unsigned pitch,bool down) {
     e.message.note=pitch;e.message.value=down?80:0;assert(h->ops.input(NULL,&e));
 }
 static int midi_host_input_poll(midi_host_input_t *h) {
+    if(strncmp(scenario,"preview_",8)==0) {
+        if(step==0) {send_command(QUALITY_LINK_START,QUALITY_OFF);command.local_test=true;}
+        if(step==1) {send_command(QUALITY_LINK_MODE,QUALITY_LOCATE);command.target_count=1;command.target_notes[0]=60;}
+        if(step==2) {send_command(QUALITY_LINK_CALIBRATION_PREVIEW,QUALITY_OFF);}
+        if(step==3) {
+            if(is("preview_stop")) send_command(QUALITY_LINK_STOP,QUALITY_OFF);
+            if(is("preview_expiry")) clock_us=s_quality.stop_at;
+            if(is("preview_ota")) busy=true;
+            if(is("preview_usb")) {h->announced=false;h->ops.interrupted(NULL);}
+            if(is("preview_fault")) fail_frame=true;
+            if(is("preview_mode")) send_command(QUALITY_LINK_MODE,QUALITY_ECHO);
+            if(is("preview_restore")) send_command(QUALITY_LINK_CALIBRATION_RESTORE,QUALITY_OFF);
+        }
+        return ESP_OK;
+    }
+    if(strncmp(scenario,"local_",6)==0) {
+        if(step==0) {send_command(QUALITY_LINK_START,QUALITY_OFF);command.local_test=true;}
+        if(step==1) send_command(QUALITY_LINK_MODE,QUALITY_BREATH);
+        if(step==2) {
+            lease=0;
+            if(is("local_ota")) busy=true;
+            if(is("local_fault")) fail_frame=true;
+            if(is("local_disconnect")) {h->announced=false;h->ops.interrupted(NULL);}
+            if(is("local_gap")) {h->sequence++;note(h,60,true);}
+            if(is("local_poll")) return 99;
+            if(is("local_stop")) send_command(QUALITY_LINK_STOP,QUALITY_OFF);
+        }
+        if(step==3 && is("local_network")) {clock_us=s_quality.stop_at-1;}
+        if(step==4 && is("local_network")) {clock_us=s_quality.stop_at;}
+        return ESP_OK;
+    }
     if(step==0) {
         if(is("held")) note(h,60,true);
         if(is("nonzero")) { note(h,72,true);note(h,72,false); }
@@ -114,6 +151,7 @@ static int midi_host_input_poll(midi_host_input_t *h) {
         else if(is("disconnect")) { h->announced=false;h->ops.interrupted(NULL); }
         else if(is("ota")) {busy=true;note(h,60,true);note(h,64,true);}
         else if(is("lease")) {lease=0;note(h,60,true);note(h,64,true);}
+        else if(is("brightness")) {send_command(QUALITY_LINK_BRIGHTNESS,QUALITY_OFF);command.brightness=3;}
         else if(is("fault")) fail_frame=true;
         else if(is("gap")) {h->sequence++;note(h,60,true);}
         else if(is("poll_error")) return 99;
@@ -139,6 +177,19 @@ static int midi_host_input_poll(midi_host_input_t *h) {
 }
 static void vTaskDelay(unsigned ms) {
     (void)ms;
+    if(strncmp(scenario,"preview_",8)==0) {
+        if(step==2) assert(ack && preview && s_quality.calibration_preview);
+        if(step==3) {assert(!preview && !s_quality.calibration_preview);longjmp(done,1);}
+        step++;clock_us+=60000;return;
+    }
+    if(strncmp(scenario,"local_",6)==0) {
+        if(step==0) assert(s_quality.active && s_quality.mode==QUALITY_ECHO && s_quality.brightness==4 && s_quality.stop_at==clock_us+QUALITY_LOCAL_TEST_US);
+        if(step==1) assert(ack && s_quality.mode==QUALITY_BREATH && s_quality.stop_at==100000+QUALITY_LOCAL_TEST_US);
+        if(step==2 && !is("local_network")) {assert(!s_quality.active);longjmp(done,1);}
+        if(step==2 || step==3) assert(s_quality.active);
+        if(step==4) {assert(!s_quality.active);for(unsigned i=0;i<sizeof(displayed);i++) assert(!displayed[i]);longjmp(done,1);}
+        step++;clock_us+=60000;return;
+    }
     if(step==0) {assert(s_quality.active);assert(s_quality_live.connected);}
     if(step==1) {
         if(is("held")) {
@@ -150,6 +201,7 @@ static void vTaskDelay(unsigned ms) {
     }
     if(step==2) {
         if(is("normal") || is("restart")) {assert(s_quality.follow_index==1);assert(s_quality.target_count==1);assert(s_quality_live.sequence==2);}
+        else if(is("brightness")) {assert(ack && s_follow_active && s_quality.follow_index==0 && s_quality.target_count==2);assert(s_quality.brightness==3);longjmp(done,1);}
         else if(is("calibrate")) {assert(ack && s_follow_active && calibration_calls==1);assert(piano_key_mapping_calibrated());longjmp(done,1);}
         else if(is("calibrate_reject")) {assert(!ack && s_follow_active && calibration_calls==0);assert(s_quality.target_count==2);longjmp(done,1);}
         else if(!is("other_mode")) {
@@ -202,13 +254,16 @@ def main():
         for scenario in ['normal', 'restart', 'held', 'nonzero', 'stop', 'disconnect',
                          'ota', 'lease', 'fault', 'gap', 'poll_error', 'reject',
                          'other_mode', 'calibrate', 'calibrate_reject',
-                         'calibrate_ota', 'calibrate_fault']:
+                         'calibrate_ota', 'calibrate_fault', 'local_network', 'local_ota',
+                         'local_fault', 'local_disconnect', 'local_gap', 'local_poll', 'local_stop', 'brightness',
+                         'preview_stop', 'preview_expiry', 'preview_ota', 'preview_usb',
+                         'preview_fault', 'preview_mode', 'preview_restore']:
             result = subprocess.run([str(executable), scenario], timeout=10)
             if result.returncode:
                 failures.append(scenario)
         if failures:
             raise SystemExit('FAIL: ' + ', '.join(failures))
-    print('PASS: real piano_input task integration (17 scenarios)')
+    print('PASS: real piano_input task integration (32 scenarios)')
 
 if __name__ == '__main__':
     main()

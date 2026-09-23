@@ -18,6 +18,7 @@ INTEGRATION = (
     'main/piano_input.c', 'main/CMakeLists.txt', 'main/quality_link.c', 'main/quality_link.h',
     'main/piano_calibration.c', 'main/piano_calibration.h',
     'main/practice_score.c', 'main/practice_score.h',
+    'main/piano_lights.c', 'main/piano_lights.h',
     'experimental/quality_network_lease.h',
     'experimental/quality_follow.c', 'experimental/quality_follow_test.c',
     'experimental/piano_key_geometry.h', 'experimental/piano_key_mapping.c',
@@ -25,7 +26,7 @@ INTEGRATION = (
     'experimental/piano_light_frame.c', 'experimental/piano_light_frame_test.c',
     'experimental/quality_check.c', 'experimental/quality_check.h',
     'experimental/quality_check_test.c', 'experimental/quality_locate_halo_test.c',
-    'experimental/quality_report.c', 'experimental/quality_report_test.c',
+    'experimental/quality_report.c', 'experimental/quality_report.h', 'experimental/quality_report_test.c',
 )
 KEY_SHA = '58f79fdaec72c9bede9da4406af1d1f5350903edfbe6da0b097a9010dee84b26'
 
@@ -43,7 +44,7 @@ def main():
         files['firmware/' + name] = data
     for name in INTEGRATION:
         files['firmware/' + name] = (ROOT / 'firmware' / name).read_bytes()
-    files['firmware/version.txt'] = b'0.1.32+integration\n'
+    files['firmware/version.txt'] = b'0.1.32+local-quality\n'
     for name in ('trusted_build.py', 'build_binding.py', 'PUBLIC_KEY.der'):
         files[name] = (BASE / name).read_bytes()
     if hashlib.sha256(files['PUBLIC_KEY.der']).hexdigest() != KEY_SHA:

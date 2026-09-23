@@ -22,7 +22,10 @@ def test_compact_preserves_every_field_and_reduces_payload():
     original = fixture()
     packed = compact(original)
     assert Snapshot.model_validate(packed).model_dump() == {
-        **original, 'input_connected': None, 'supports_locate': False, 'live_input': None, 'live_events': None, 'supports_calibration': False, 'supports_follow': False, 'follow': None}
+        **original, 'input_connected': None, 'supports_locate': False, 'live_input': None, 'live_events': None, 'supports_calibration': False, 'supports_follow': False, 'follow': None,
+        'supports_local_test': False, 'supports_brightness': False, 'supports_breath': False,
+        'local_test': False, 'local_remaining_ms': 0, 'brightness': 12, 'actual_brightness': 0, 'supports_calibration_preview': False,
+        'calibration_preview': False, 'software_timing': None}
     assert len(json.dumps(packed)) < len(json.dumps(original)) / 2
 
 @pytest.mark.parametrize('connected', [True, False])

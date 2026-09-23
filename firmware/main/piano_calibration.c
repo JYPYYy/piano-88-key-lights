@@ -7,6 +7,31 @@ typedef struct {
     piano_key_calibration_t config;
 } piano_saved_calibration_t;
 
+// Input task owns persisted configuration and temporary preview together.
+static piano_key_calibration_t s_saved_config;
+static bool s_saved_valid;
+static bool s_preview_active;
+
+bool piano_calibration_preview(const piano_key_calibration_t *candidate)
+{
+    if (!piano_key_mapping_set(candidate)) return false;
+    s_preview_active = true;
+    return true;
+}
+
+void piano_calibration_preview_end(void)
+{
+    if (!s_preview_active) return;
+    if (s_saved_valid) piano_key_mapping_set(&s_saved_config);
+    else piano_key_mapping_clear();
+    s_preview_active = false;
+}
+
+bool piano_calibration_preview_active(void)
+{
+    return s_preview_active;
+}
+
 bool piano_calibration_apply(const piano_key_calibration_t *candidate)
 {
     float centres[88];
@@ -22,7 +47,11 @@ bool piano_calibration_apply(const piano_key_calibration_t *candidate)
     if (result == ESP_OK) result = nvs_commit(handle);
     nvs_close(handle);
     if (result != ESP_OK) return false;
-    return piano_key_mapping_set(candidate);
+    if (!piano_key_mapping_set(candidate)) return false;
+    s_saved_config = *candidate;
+    s_saved_valid = true;
+    s_preview_active = false;
+    return true;
 }
 
 void piano_calibration_load(void)
@@ -34,6 +63,11 @@ void piano_calibration_load(void)
     if (nvs_open("piano_geometry", NVS_READONLY, &handle) != ESP_OK) return;
     result = nvs_get_blob(handle, "calibration", &saved, &size);
     nvs_close(handle);
-    if (result == ESP_OK && size == sizeof(saved) && saved.version == PIANO_CALIBRATION_VERSION)
-        piano_key_mapping_set(&saved.config);
+    if (result == ESP_OK && size == sizeof(saved) && saved.version == PIANO_CALIBRATION_VERSION &&
+        piano_key_mapping_set(&saved.config))
+    {
+        s_saved_config = saved.config;
+        s_saved_valid = true;
+        s_preview_active = false;
+    }
 }

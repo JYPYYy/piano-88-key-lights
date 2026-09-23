@@ -18,7 +18,10 @@ typedef enum
     QUALITY_LINK_START,
     QUALITY_LINK_STOP,
     QUALITY_LINK_MODE,
-    QUALITY_LINK_CALIBRATE
+    QUALITY_LINK_CALIBRATE,
+    QUALITY_LINK_BRIGHTNESS,
+    QUALITY_LINK_CALIBRATION_PREVIEW,
+    QUALITY_LINK_CALIBRATION_RESTORE
 } quality_link_action_t;
 
 typedef struct
@@ -32,6 +35,8 @@ typedef struct
     uint8_t target_count;
     uint8_t target_notes[QUALITY_LOCATE_MAX_TARGETS];
     piano_key_calibration_t calibration;
+    bool local_test;
+    uint8_t brightness;
 } quality_link_command_t;
 
 // 启动通道任务。未登记服务器或未配网时空转，不影响本地输入与灯。
@@ -49,7 +54,7 @@ void quality_link_publish_events(const piano_live_events_t *live);
 bool quality_link_take(quality_link_command_t *command, uint32_t *lease_ms);
 void quality_link_ack(uint64_t id, bool executed);
 
-// 服务器侧控制租约剩余毫秒。为 0 表示浏览器已不在控制，灯必须灭掉。
+// 服务器侧控制租约剩余毫秒。普通模式到零停机；已执行的本地测试用自身期限。
 uint32_t quality_link_lease_ms(void);
 
 // 质检通道连着失败了几次、上一次是什么状态码（0 表示当前没在失败），

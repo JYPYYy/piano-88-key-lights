@@ -109,7 +109,7 @@ test('stopping early reports too few samples instead of inventing an offset', ()
   assert.equal(ui.startBtn.disabled, false);
 });
 
-test('a consistent one key shift is reported with direction and recommended', () => {
+test('a consistent shift is reported but requires independent visual retesting', () => {
   const ui = setup();
   ui.startBtn.click();
   for (let round = 0; round < 20; round++) {
@@ -122,7 +122,8 @@ test('a consistent one key shift is reported with direction and recommended', ()
   assert.match(ui.verdict.textContent, /测到偏移/);
   assert.match(ui.verdict.textContent, /偏 右 1 键/);
   assert.match(ui.verdict.textContent, /建议采纳/);
-  assert.doesNotMatch(ui.verdict.textContent, /暂不建议采纳/);
+  assert.match(ui.verdict.textContent, /暂不建议采纳/);
+  assert.match(ui.verdict.textContent, /不是校准后实测改善/);
 });
 
 test('pressing exactly the lit key throughout reads as already aligned', () => {
@@ -321,6 +322,32 @@ test('跳过不算有效样本，页面不能让人误以为够了', () => {
 });
 
 // 新版不借邻键，旧版仍可能有光晕；不能把旧版观察口径说成所有固件的行为。
+test('local preview and offset edits never send device commands', () => {
+  const ui = setup();
+  const preview = ui.panel.card.children.at(-1);
+  const [heading, help, draft, notes, direction, selected, delta, render, adjust, compatibility, output] = preview.children;
+  assert.match(heading.textContent, /浏览器几何预览.*设备临时预览（不保存）/);
+  assert.match(output.textContent, /非设备回执/);
+  assert.equal(ui.lit.length, 0);
+  draft.value = JSON.stringify({anchors:[174.5,96.5,0.5],width:4,offsets:{60:0.1}});
+  selected.value = '60'; delta.value = '0.2';
+  adjust.click();
+  const config = JSON.parse(draft.value);
+  assert.deepEqual(config.anchors, [174.5,96.5,0.5]);
+  assert.equal(config.width, 4);
+  assert.ok(Math.abs(config.offsets[60] - 0.3) < 1e-10);
+  assert.equal(ui.lit.length, 0);
+  delta.value = '100';
+  const before = draft.value;
+  adjust.click();
+  assert.match(output.textContent, /草稿无效/);
+  assert.equal(draft.value, before);
+  assert.equal(ui.lit.length, 0);
+  draft.value = ''; direction.checked = false; notes.value = '21,108'; render.click();
+  assert.match(output.textContent, /21: 3 灯/);
+  assert.match(output.textContent, /108: 3 灯/);
+});
+
 test('区分新版不借邻键和旧版观察亮区中心', () => {
   const ui = setup();
   assert.match(ui.intro.textContent, /新版单个目标不借邻键/);

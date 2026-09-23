@@ -12,6 +12,12 @@ import {fileURLToPath} from 'node:url';
 const DIR = fileURLToPath(new URL('..', import.meta.url));
 const MODULES = readdirSync(DIR).filter(name => name.endsWith('.mjs'));
 
+test('quality white keys follow the landscape container and hidden panels stay hidden', () => {
+  const css = readFileSync(DIR + 'quality.css', 'utf8');
+  assert.match(css, /\.qc-key\{position:absolute;[^}]*height:100%/);
+  assert.match(css, /\[hidden\]\{display:none!important\}/);
+});
+
 test('没有人再往只读的 children.length 上写', () => {
   for (const name of MODULES) {
     const source = readFileSync(DIR + name, 'utf8');

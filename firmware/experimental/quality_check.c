@@ -4,12 +4,12 @@
 
 static const char *const MODE_NAMES[] = {
     "off", "echo", "solid", "scan", "random", "key_scan", "random_color", "locate",
-    "follow"
+    "follow", "breath"
 };
 
 const char *quality_mode_name(quality_mode_t mode)
 {
-    if (mode < QUALITY_OFF || mode > QUALITY_FOLLOW)
+    if (mode < QUALITY_OFF || mode > QUALITY_BREATH)
     {
         return MODE_NAMES[QUALITY_OFF];
     }
@@ -52,7 +52,8 @@ void quality_check_stop(quality_check_t *check, bool interrupted)
 
 void quality_check_tick(quality_check_t *check, uint64_t now)
 {
-    if (check->active && (now < check->last_tick || now >= check->lease_until))
+    uint64_t deadline = check->local_test && check->stop_at ? check->stop_at : check->lease_until;
+    if (check->active && (now < check->last_tick || now >= deadline))
     {
         quality_check_stop(check, true);
     }
@@ -63,12 +64,20 @@ bool quality_check_start(quality_check_t *check, uint64_t request, uint64_t epoc
                          uint64_t sequence, uint64_t now, uint8_t cable, uint8_t channel,
                          bool high_first)
 {
+    return quality_check_start_local(check, request, epoch, sequence, now, cable, channel,
+                                     high_first, false);
+}
+
+bool quality_check_start_local(quality_check_t *check, uint64_t request, uint64_t epoch,
+                               uint64_t sequence, uint64_t now, uint8_t cable,
+                               uint8_t channel, bool high_first, bool local_test)
+{
     if (request <= check->last_request)
     {
         return false;
     }
     check->last_request = request;
-    if (check->active || cable > 15 || channel > 15 || now > UINT64_MAX - QUALITY_LEASE_US)
+    if (check->active || cable > 15 || channel > 15 || now > UINT64_MAX - QUALITY_LOCAL_TEST_US)
     {
         return false;
     }
@@ -105,7 +114,14 @@ bool quality_check_start(quality_check_t *check, uint64_t request, uint64_t epoc
     check->max_held = 0;
     check->last_tick = now;
     check->lease_until = now + QUALITY_LEASE_US;
-    check->stop_at = 0;
+    check->stop_at = local_test ? now + QUALITY_LOCAL_TEST_US : 0;
+    check->local_test = local_test;
+    check->brightness = local_test ? 4 : QUALITY_MAX_LEVEL;
+    if (local_test)
+    {
+        check->mode = QUALITY_ECHO;
+        memset(check->color, 4, sizeof(check->color));
+    }
     check->light_until = 0;
     check->random_seed = (uint32_t)request;
     return true;
@@ -118,7 +134,21 @@ bool quality_check_renew(quality_check_t *check, uint64_t now)
     {
         return false;
     }
-    check->lease_until = now + QUALITY_LEASE_US;
+    if (!check->local_test || !check->stop_at)
+        check->lease_until = now + QUALITY_LEASE_US;
+    return true;
+}
+
+// 改亮度只更新输出幅度，保留目标、统计、动画相位和截止时间。
+bool quality_check_brightness(quality_check_t *check, uint64_t request, uint8_t level,
+                              uint64_t now)
+{
+    quality_check_tick(check, now);
+    if (!check->active || request <= check->last_request || level > QUALITY_MAX_LEVEL)
+        return false;
+    check->last_request = request;
+    check->brightness = level;
+    // 保留原色彩比例；输出时按亮度缩放。
     return true;
 }
 
@@ -133,7 +163,7 @@ bool quality_check_command(quality_check_t *check, uint64_t request, quality_mod
         return false;
     }
     check->last_request = request;
-    if (!check->active || mode < QUALITY_OFF || mode > QUALITY_FOLLOW ||
+    if (!check->active || mode < QUALITY_OFF || mode > QUALITY_BREATH ||
         mode == QUALITY_LOCATE || mode == QUALITY_FOLLOW || color == NULL)
     {
         return false;
@@ -145,9 +175,16 @@ bool quality_check_command(quality_check_t *check, uint64_t request, quality_mod
             return false;
         }
     }
+    if ((mode == QUALITY_BREATH && !check->local_test) ||
+        (check->local_test && mode != QUALITY_OFF && mode != QUALITY_ECHO &&
+         mode != QUALITY_SCAN && mode != QUALITY_KEY_SCAN && mode != QUALITY_BREATH) ||
+        (check->local_test && !check->stop_at))
+        return false;
     memcpy(check->color, color, 3);
+    check->brightness = color[0];
+    for (i = 1; i < 3; i++) if (color[i] > check->brightness) check->brightness = color[i];
     check->mode = mode;
-    // 用户主动结束或安全租约失效才熄灭，不设置观察倒计时。
+    // 普通模式走租约，本地测试走 stop_at；模式更新不改已有期限。
     check->light_until = 0;
     return true;
 }
@@ -161,8 +198,9 @@ bool quality_check_locate(quality_check_t *check, uint64_t request, const uint8_
     if (notes == NULL || count == 0 || count > QUALITY_LOCATE_MAX_TARGETS ||
         level == 0 || level > QUALITY_MAX_LEVEL)
         return false;
-    if (!check->active || request <= check->last_request || now < check->last_tick ||
-        now > UINT64_MAX - QUALITY_LEASE_US || now >= check->lease_until)
+    quality_check_tick(check, now);
+    if (!check->active || request <= check->last_request ||
+        now > UINT64_MAX - QUALITY_LOCAL_TEST_US)
         return false;
     for (i = 0; i < count; i++)
     {
@@ -181,7 +219,7 @@ bool quality_check_follow(quality_check_t *check, uint64_t request, uint8_t leve
 {
     uint8_t color[3] = {level, level, level};
 
-    if (level == 0 || level > QUALITY_MAX_LEVEL)
+    if (check->local_test || level == 0 || level > QUALITY_MAX_LEVEL)
     {
         return false;
     }
@@ -333,7 +371,7 @@ bool quality_check_input(quality_check_t *check, const practice_input_event_t *e
 bool quality_check_lights_running(const quality_check_t *check, uint64_t now)
 {
     return check->active && check->mode != QUALITY_OFF && now >= check->last_tick &&
-           now < check->lease_until;
+           now < (check->local_test && check->stop_at ? check->stop_at : check->lease_until);
 }
 
 void quality_check_frame(const quality_check_t *check, uint64_t now,
@@ -348,6 +386,10 @@ void quality_check_frame(const quality_check_t *check, uint64_t now,
     bool held[88] = {false};
     int16_t owners[176];
     unsigned target;
+    unsigned peak = check->color[0];
+
+    for (component = 1; component < 3; component++)
+        if (check->color[component] > peak) peak = check->color[component];
 
     memset(frame, 0, QUALITY_FRAME_BYTES);
     if (!quality_check_lights_running(check, now))
@@ -407,6 +449,17 @@ void quality_check_frame(const quality_check_t *check, uint64_t now,
             color[1] = black ? 0 : level;
             color[2] = level;
         }
+        if (check->mode == QUALITY_BREATH)
+        {
+            uint64_t phase = (now - (check->stop_at - QUALITY_LOCAL_TEST_US)) % QUALITY_BREATH_PERIOD_US;
+            uint64_t ramp = phase <= QUALITY_BREATH_PERIOD_US / 2 ? phase : QUALITY_BREATH_PERIOD_US - phase;
+            on = true;
+            for (component = 0; component < 3; component++)
+                color[component] = (uint8_t)(check->brightness * ramp / (QUALITY_BREATH_PERIOD_US / 2));
+        }
+        if (check->mode != QUALITY_BREATH)
+            for (component = 0; component < 3; component++)
+                color[component] = peak ? (uint8_t)(color[component] * check->brightness / peak) : 0;
         if (on)
         {
             frame[led * 3] = color[1];

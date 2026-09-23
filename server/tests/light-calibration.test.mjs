@@ -15,6 +15,26 @@ test('solo expands, neighbours split without overlap, release restores and endpo
  assert.equal(allocateLightPixels(config,[108]).counts[108],3);
  assert.equal(allocateLightPixels({...config,width:3},[60]).counts[60],3);
 });
+test('all old calibrated widths preserve anchors, offset units, direction and ownership',()=>{
+ for(const width of [3,4]) for(const anchors of [[174.5,96.5,0.5],[0.5,78.5,174.5]]) {
+  const calibration={anchors,width,offsets:{60:0.1}};
+  const centres=calibratedCentres(calibration);
+  assert.equal(centres[0],anchors[0]);assert.equal(centres[87],anchors[2]);
+  assert.equal(centres[39],anchors[1]+0.1);
+  const notes=Array.from({length:88},(_,i)=>21+i);
+  const expected=Array(176).fill(null);
+  for(let led=0;led<176;led++) {
+   let best=Infinity;
+   for(const note of notes) {
+    const c=centres[note-21],start=Math.round(c-(width-1)/2),d=Math.abs(led-c);
+    if(led>=start&&led<start+width&&d<best){expected[led]=note;best=d;}
+   }
+  }
+  assert.deepEqual(allocateLightPixels(calibration,notes).pixels,expected);
+  assert.deepEqual(allocateLightPixels(calibration,notes,false).pixels,expected);
+ }
+});
+
 test('invalid direction, crossing and impossible density are exposed',()=>{
  assert.throws(()=>calibratedCentres({anchors:[0,100,50]}));
  assert.throws(()=>calibratedCentres({...config,offsets:{60:100}}));

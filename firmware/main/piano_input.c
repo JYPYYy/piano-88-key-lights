@@ -47,6 +47,8 @@ static piano_live_events_t s_quality_live;
 static quality_check_t s_quality;
 static uint8_t s_quality_frame[QUALITY_FRAME_BYTES];
 static uint64_t s_quality_shown;
+static uint64_t s_quality_input_at; // 本轮首个实际按键变化，成功输出后清除。
+static uint64_t s_quality_metrics_at;
 static uint64_t s_quality_command;   // 已执行过的服务器命令编号，重复下发只执行一次
 static bool s_quality_command_accepted;
 static char s_quality_command_session[QUALITY_LINK_SESSION_MAX];
@@ -259,6 +261,11 @@ static bool input_event(void *context, const practice_input_event_t *event)
     }
     else if (message->type == MIDI_EVENT_NOTE_ON || message->type == MIDI_EVENT_NOTE_OFF)
     {
+#ifdef CONFIG_PIANO_QUALITY_CHECK
+        if (s_quality.active && s_held[message->note] !=
+            (message->type == MIDI_EVENT_NOTE_ON && message->value != 0) && !s_quality_input_at)
+            s_quality_input_at = (uint64_t)esp_timer_get_time();
+#endif
         s_held[message->note] = message->type == MIDI_EVENT_NOTE_ON && message->value != 0;
         if (s_held[message->note]) s_on++;
         else s_off++;
@@ -339,6 +346,8 @@ static void input_task(void *arg)
     bool quality_has_command;
     uint32_t quality_lease_ms;
     uint64_t quality_now;
+    uint64_t quality_submit_at;
+    piano_lights_metrics_t quality_metrics;
     quality_check_init(&s_quality);
     // 两份缓冲各归各的：一份归下载（practice_score），一份归判定引擎。
     // 载入是整份拷贝，正好把"下载随时可能改写"和"判定要的一份不能变"隔开。
@@ -426,13 +435,19 @@ static void input_task(void *arg)
 #endif
 #ifdef CONFIG_PIANO_QUALITY_CHECK
         quality_now = (uint64_t)esp_timer_get_time();
+        if (s_quality.active && (s_light_fault || ota_update_busy() || !s_host.announced))
+        {
+            follow_stop();
+            quality_check_stop(&s_quality, true);
+            s_light_dirty = true;
+        }
         quality_check_tick(&s_quality, quality_now);
         quality_has_command = quality_link_take(&quality_command, &quality_lease_ms);
         if (quality_lease_ms > 0)
         {
             quality_check_renew(&s_quality, quality_now);
         }
-        else if (s_quality.active &&
+        else if (s_quality.active && !(s_quality.local_test && s_quality.stop_at) &&
                  !(quality_has_command && quality_command.action == QUALITY_LINK_STOP))
         {
             // 服务器侧租约没了就整场结束，不靠浏览器再发一条停止。
@@ -447,11 +462,12 @@ static void input_task(void *arg)
             follow_stop();
         if (quality_has_command)
         {
-            quality_accepted = s_quality_command_accepted;
-            if (quality_command.id != s_quality_command ||
-                strcmp(quality_command.session_id, s_quality_command_session) != 0)
+            quality_accepted = quality_command.id == s_quality_command &&
+                strcmp(quality_command.session_id, s_quality_command_session) == 0 &&
+                s_quality_command_accepted;
+            if (quality_command.id > s_quality_command || quality_command.action == QUALITY_LINK_STOP)
             {
-                s_quality_command = quality_command.id;
+                if (quality_command.id > s_quality_command) s_quality_command = quality_command.id;
                 snprintf(s_quality_command_session, sizeof(s_quality_command_session), "%s", quality_command.session_id);
                 quality_accepted = false;
                 if (s_quality_request != UINT64_MAX) s_quality_request++;
@@ -461,9 +477,10 @@ static void input_task(void *arg)
                     quality_accepted = s_light_ready && !s_light_fault && !ota_update_busy() &&
                         quality_lease_ms > 0 && quality_now < quality_command.deadline_us &&
                         s_host.announced &&
-                        quality_check_start(&s_quality, s_quality_request, s_host.epoch,
+                        quality_check_start_local(&s_quality, s_quality_request, s_host.epoch,
                                             s_host.sequence, quality_now, CONFIG_PIANO_INPUT_CABLE,
-                                            CONFIG_PIANO_INPUT_CHANNEL, PIANO_HIGH_FIRST);
+                                            CONFIG_PIANO_INPUT_CHANNEL, PIANO_HIGH_FIRST,
+                                            quality_command.local_test);
                     if (quality_accepted)
                     {
                         piano_live_reset(&s_quality_live, true);
@@ -471,6 +488,27 @@ static void input_task(void *arg)
                         for (i = 0; i < 88; i++) s_quality_live.held[i] = s_held[i + 21];
                         snprintf(s_quality_active_session, sizeof(s_quality_active_session), "%s", quality_command.session_id);
                     }
+                }
+                else if (quality_command.action == QUALITY_LINK_BRIGHTNESS)
+                {
+                    quality_accepted = strcmp(s_quality_active_session, quality_command.session_id) == 0 &&
+                        quality_lease_ms > 0 && quality_now < quality_command.deadline_us &&
+                        s_host.announced && s_light_ready && !s_light_fault && !ota_update_busy() &&
+                        quality_check_brightness(&s_quality, s_quality_request,
+                                                 quality_command.brightness, quality_now);
+                }
+                else if (quality_command.action == QUALITY_LINK_CALIBRATION_PREVIEW ||
+                         quality_command.action == QUALITY_LINK_CALIBRATION_RESTORE)
+                {
+                    quality_accepted = s_quality.active && s_quality.local_test &&
+                        strcmp(s_quality_active_session, quality_command.session_id) == 0 &&
+                        quality_lease_ms > 0 && quality_now < quality_command.deadline_us &&
+                        s_host.announced && !s_light_fault && !ota_update_busy();
+                    if (quality_accepted && quality_command.action == QUALITY_LINK_CALIBRATION_PREVIEW)
+                        quality_accepted = s_quality.mode == QUALITY_LOCATE &&
+                            piano_calibration_preview(&quality_command.calibration);
+                    else if (quality_accepted)
+                        piano_calibration_preview_end();
                 }
                 else if (quality_command.action == QUALITY_LINK_CALIBRATE)
                 {
@@ -503,6 +541,7 @@ static void input_task(void *arg)
                 if ((quality_command.action == QUALITY_LINK_MODE &&
                      quality_command.mode == QUALITY_FOLLOW && !quality_accepted) ||
                     (quality_accepted && quality_command.action != QUALITY_LINK_CALIBRATE &&
+                     quality_command.action != QUALITY_LINK_BRIGHTNESS &&
                      !(quality_command.action == QUALITY_LINK_MODE &&
                        quality_command.mode == QUALITY_FOLLOW)))
                     follow_stop();
@@ -513,6 +552,9 @@ static void input_task(void *arg)
             }
             quality_link_ack(quality_command.id, quality_accepted);
         }
+        if (!s_quality.active || !s_quality.local_test || s_quality.mode != QUALITY_LOCATE)
+            piano_calibration_preview_end();
+        s_quality.calibration_preview = piano_calibration_preview_active();
         // 先完成本轮停止/租约/切模式，再允许跟弹刷新目标。
         if (s_follow_active) follow_advance(quality_now);
         if (s_light_ready)
@@ -520,16 +562,33 @@ static void input_task(void *arg)
             quality_blocked = s_light_fault || ota_update_busy() || !s_host.announced;
             quality_lights = !quality_blocked && quality_check_lights_running(&s_quality, quality_now);
             err = ESP_OK;
-            if (quality_lights && quality_now - s_quality_shown >= QUALITY_REFRESH_US)
+            if (quality_lights && (s_light_dirty || quality_now - s_quality_shown >= QUALITY_REFRESH_US))
             {
                 quality_check_frame(&s_quality, quality_now, s_quality_frame);
+                quality_submit_at = (uint64_t)esp_timer_get_time();
                 err = piano_lights_show_frame(s_quality_frame);
+                if (err == ESP_OK)
+                {
+                    // 同机事件到出灯调用的耗时，不含 RMT 完成或光学响应。
+                    if (s_quality_input_at && quality_submit_at >= s_quality_input_at)
+                    {
+                        s_quality.input_to_submit_last_us = quality_submit_at - s_quality_input_at;
+                        if (s_quality.input_to_submit_last_us > s_quality.input_to_submit_max_us)
+                            s_quality.input_to_submit_max_us = s_quality.input_to_submit_last_us;
+                        s_quality_input_at = 0;
+                    }
+                    s_quality.actual_brightness = 0;
+                    for (i = 0; i < QUALITY_FRAME_BYTES; i++)
+                        if (s_quality_frame[i] > s_quality.actual_brightness)
+                            s_quality.actual_brightness = s_quality_frame[i];
+                }
                 s_quality_shown = quality_now;
                 s_light_dirty = false;
             }
             else if (!quality_lights && (s_light_dirty || s_quality_shown != 0))
             {
                 err = piano_lights_clear();
+                if (err == ESP_OK) s_quality.actual_brightness = 0;
                 s_quality_shown = 0;
                 s_light_dirty = false;
             }
@@ -539,10 +598,23 @@ static void input_task(void *arg)
             if (s_light_fault)
             {
                 follow_stop();
+                quality_check_stop(&s_quality, true);
+                piano_calibration_preview_end();
+                s_quality.calibration_preview = false;
                 // 输出失败不能留下上一组；硬件仍失败时后续轮次继续尝试清灯。
-                (void)piano_lights_clear();
+                if (piano_lights_clear() == ESP_OK) s_quality.actual_brightness = 0;
                 s_light_dirty = true;
             }
+        }
+        if (!s_quality.active) s_quality_input_at = 0;
+        if (quality_now >= s_quality_metrics_at)
+        {
+            piano_lights_get_metrics(&quality_metrics);
+            s_quality.rmt_last_us = quality_metrics.last_submit_to_complete_us;
+            s_quality.rmt_max_us = quality_metrics.max_submit_to_complete_us;
+            s_quality.rmt_failures = quality_metrics.failure_count;
+            s_quality.rmt_skipped = quality_metrics.skipped_frame_count;
+            s_quality_metrics_at = quality_now + 500000ULL;
         }
         if (!s_quality.active && s_quality_live.connected)
             piano_live_reset(&s_quality_live, false);

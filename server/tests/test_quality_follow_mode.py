@@ -23,8 +23,9 @@ from test_quality_api import (ORIGIN, DEVICE, app, clock, test_client_convention
 def test_follow_is_part_of_the_shared_mode_vocabulary():
     assert 'follow' in MODES
     # Appended, never inserted: the device enum is positional and already shipped.
-    assert MODES.index('follow') == len(MODES) - 1
-    assert MODES.index('locate') == len(MODES) - 2
+    assert MODES.index('follow') == 8
+    assert MODES[-1] == 'breath'
+    assert MODES.index('locate') == 7
 
 
 def test_follow_carries_no_targets_because_the_device_advances_them():

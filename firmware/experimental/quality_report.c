@@ -97,7 +97,6 @@ size_t quality_report_json(const quality_check_t *check, const quality_report_me
 {
     size_t used = 0;
     bool lights;
-
     if (check == NULL || meta == NULL || out == NULL || size == 0)
     {
         return 0;
@@ -118,7 +117,7 @@ size_t quality_report_json(const quality_check_t *check, const quality_report_me
                 "\"snapshot_sequence\":%llu,\"active\":%s,\"interrupted\":%s,"
                 "\"light_fault\":%s,\"input_connected\":%s,\"mode\":\"%s\",\"session_id\":\"%s\","
                 "\"input_epoch\":%llu,\"input_sequence\":%llu,\"max_held\":%lu,"
-                "\"lease_ms\":%lu,\"run_ms\":%lu,\"ack_id\":%llu,\"ack_status\":\"%s\",\"keys\":[",
+                "\"lease_ms\":%lu,\"run_ms\":%lu,\"ack_id\":%llu,\"ack_status\":\"%s\",",
                 (unsigned)check->follow_index, (unsigned)check->follow_total,
                 (unsigned)check->follow_notes,
                 (unsigned)check->follow_wrong, (unsigned)check->follow_wrong_total,
@@ -141,6 +140,23 @@ size_t quality_report_json(const quality_check_t *check, const quality_report_me
     {
         return 0;
     }
+    if (!append(out, size, &used,
+                "\"supports_local_test\":true,\"supports_brightness\":true,\"supports_breath\":true,"
+                "\"local_test\":%s,\"local_remaining_ms\":%lu,\"brightness\":%u,\"actual_brightness\":%u,",
+                check->local_test ? "true" : "false",
+                remaining_ms(check->active && check->local_test, check->stop_at, now),
+                (unsigned)check->brightness,
+                (unsigned)check->actual_brightness)) return 0;
+    if (!append(out, size, &used,
+                "\"supports_calibration_preview\":true,\"calibration_preview\":%s,"
+                "\"software_timing\":{\"rmt_last_us\":%llu,\"rmt_max_us\":%llu,"
+                "\"rmt_failures\":%lu,\"rmt_skipped\":%lu,"
+                "\"input_to_submit_last_us\":%llu,\"input_to_submit_max_us\":%llu},\"keys\":[",
+                check->calibration_preview ? "true" : "false",
+                (unsigned long long)check->rmt_last_us, (unsigned long long)check->rmt_max_us,
+                (unsigned long)check->rmt_failures, (unsigned long)check->rmt_skipped,
+                (unsigned long long)check->input_to_submit_last_us,
+                (unsigned long long)check->input_to_submit_max_us)) return 0;
     if (!append_controls(out, size, &used, check->keys, QUALITY_KEYS) ||
         !append(out, size, &used, "],\"pedals\":[") ||
         !append_controls(out, size, &used, check->pedals, 3) ||
