@@ -5,6 +5,6 @@
 bool piano_key_mapping_set(const piano_key_calibration_t *candidate);
 void piano_key_mapping_clear(void);
 void piano_key_mapping_owners(const bool held[88], bool high_first, int16_t owners[176]);
-// 是否已应用校准。只读，供上层决定要不要再做位置容错。
+// 是否已应用校准。只读，目前只有主机回归在查；未校准走标称几何（方案 1），不借邻键。
 bool piano_key_mapping_calibrated(void);
 #endif

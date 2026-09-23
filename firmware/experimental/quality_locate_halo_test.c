@@ -1,5 +1,5 @@
 // 定位与跟弹的精确灯位回归；保留旧文件名以兼容现有测试入口。
-// 默认使用标称几何三灯，不借邻键；校准后使用实际锚点与三/四灯宽度。
+// 默认使用标称几何动态三/四灯，不借邻键；校准后保持实际锚点与全局宽度。
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,13 +40,16 @@ static void assert_frame(const uint8_t frame[QUALITY_FRAME_BYTES],
     }
 }
 
-// 高音端入口的标称黄金位置：C4=95..97、C#4=93..95、E4=88..90。
+// 高音端中心 = (52 - 白键位置) * 176/52 - 0.5；以下为独立固定黄金灯号。
+// C4: 95.961538，三灯中心96比四灯中心95.5更近；E4:89.192308，同理选三灯。
+// C#4:94.269231，四灯中心94.5误差0.230769，小于三灯中心94误差0.269231。
+// G4:82.423077、C5:72.269231，分别选四灯中心82.5、72.5；这些目标互不竞争。
 static const expected_span_t C4[] = {{95, 3, false}};
-static const expected_span_t CS4[] = {{93, 3, true}};
+static const expected_span_t CS4[] = {{93, 4, true}};
 static const expected_span_t TWO[] = {{95, 3, false}, {88, 3, false}};
-static const expected_span_t CHORD[] = {{95, 3, false}, {88, 3, false}, {81, 3, false}};
+static const expected_span_t CHORD[] = {{95, 3, false}, {88, 3, false}, {81, 4, false}};
 static const expected_span_t FOUR[] = {
-    {95, 3, false}, {88, 3, false}, {81, 3, false}, {71, 3, false}};
+    {95, 3, false}, {88, 3, false}, {81, 4, false}, {71, 4, false}};
 
 static void start_session(quality_check_t *check, uint64_t now)
 {
@@ -87,10 +90,11 @@ int main(void)
         assert_frame(frame, FOUR, 4, 12, direction == 0);
     }
 
+    // 中点95.115385划分归属；对称缩窄为C#4的94..95、C4的96，保持独奏中心。
     // 相邻黑白键共享灯时仍按最近目标归属，不额外亮邻键，也不混色。
     {
         const uint8_t adjacent[] = {60, 61};
-        const expected_span_t spans[] = {{93, 3, true}, {96, 2, false}};
+        const expected_span_t spans[] = {{94, 2, true}, {96, 1, false}};
         start_session(&check, now);
         assert(quality_check_locate(&check, 2, adjacent, 2, 12, now));
         quality_check_frame(&check, now, frame);

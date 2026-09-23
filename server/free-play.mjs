@@ -98,6 +98,11 @@ export function keyPositions() {
   });
 }
 
+// Same normalized geometry as piano_nominal_centres; no assumed instrument dimensions.
+export function nominalCentres(highFirst = true) {
+  return keyPositions().map(key => (highFirst ? 52 - key.centre : key.centre) * 176 / 52 - 0.5);
+}
+
 export function mountFreePlay(parent) {
   const panel = document.createElement('section');
   panel.className = 'qc-card qc-wide';

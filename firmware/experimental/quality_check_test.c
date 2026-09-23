@@ -312,7 +312,7 @@ static void test_mode_names_round_trip(void)
 {
     quality_mode_t mode;
 
-    for (mode = QUALITY_OFF; mode <= QUALITY_LOCATE; mode++)
+    for (mode = QUALITY_OFF; mode <= QUALITY_BREATH; mode++)
     {
         assert(quality_mode_from_name(quality_mode_name(mode)) == mode);
     }
@@ -338,11 +338,11 @@ static void test_fixed_targets_and_brightness(void)
         assert(quality_check_start(&check, 1, 1, 0, 100, 0, 0, direction != 0));
         assert(quality_check_locate(&check, 2, notes, 3, 4, 101));
         quality_check_frame(&check, 102, frame);
-        // 固定黄金灯位：A0/C8 在两端各三灯；C#4 高音入口 93..95，反向 80..82。
+        // 固定黄金灯位：A0/C8 在两端各三灯；C#4 动态四灯，高音入口 93..96，反向 79..82。
         for (key = 0; key < QUALITY_LEDS; key++)
         {
-            unsigned black_first = direction ? 93 : 80;
-            bool black = key >= black_first && key < black_first + 3;
+            unsigned black_first = direction ? 93 : 79;
+            bool black = key >= black_first && key < black_first + 4;
             bool selected = key < 3 || key >= 173 || black;
             for (component = 0; component < 3; component++)
             {
@@ -385,8 +385,56 @@ static void test_calibrated_echo_and_locate(void)
     piano_key_mapping_clear();
 }
 
+static void test_local_deadline_and_brightness(void)
+{
+    quality_check_t check;
+    uint8_t frame[QUALITY_FRAME_BYTES];
+    uint8_t color[3] = {12, 12, 12};
+    uint64_t deadline;
+    unsigned i;
+    quality_check_init(&check);
+    assert(quality_check_start_local(&check, 1, 1, 0, 100, 0, 0, true, true));
+    assert(check.stop_at == 100 + QUALITY_LOCAL_TEST_US && check.mode == QUALITY_ECHO && check.brightness == 4);
+    assert(!quality_check_follow(&check, 2, 12, 101));
+    assert(quality_check_command(&check, 3, QUALITY_BREATH, color, 1000));
+    deadline = 100 + QUALITY_LOCAL_TEST_US;
+    assert(check.stop_at == deadline);
+    quality_check_frame(&check, 4000100, frame);
+    for (i = 0; i < sizeof(frame); i++) assert(frame[i] == 0);
+    quality_check_frame(&check, 2000100, frame);
+    for (i = 0; i < sizeof(frame); i++) assert(frame[i] == 12);
+    assert(quality_check_brightness(&check, 4, 5, 4001000));
+    assert(check.mode == QUALITY_BREATH && check.stop_at == deadline);
+    assert(!quality_check_brightness(&check, 4, 12, 4001001));
+    assert(quality_check_renew(&check, 5000000));
+    assert(check.stop_at == deadline);
+    assert(quality_check_command(&check, 5, QUALITY_KEY_SCAN, color, 6000000));
+    assert(check.stop_at == deadline);
+    assert(quality_check_locate(&check, 6, (uint8_t[]){60}, 1, 12, 7000000));
+    assert(check.stop_at == deadline);
+    assert(quality_check_brightness(&check, 7, 0, 8000000));
+    assert(check.mode == QUALITY_LOCATE && check.target_count == 1);
+    quality_check_frame(&check, 8000000, frame);
+    for (i = 0; i < sizeof(frame); i++) assert(frame[i] == 0);
+    assert(quality_check_brightness(&check, 8, 12, 9000000));
+    quality_check_frame(&check, 9000000, frame);
+    { bool lit = false; for (i = 0; i < sizeof(frame); i++) lit |= frame[i] > 0; assert(lit); }
+    quality_check_tick(&check, deadline - 1);
+    assert(check.active);
+    quality_check_tick(&check, deadline);
+    assert(!check.active);
+    assert(!quality_check_command(&check, 9, QUALITY_ECHO, color, deadline + 1));
+    quality_check_init(&check);
+    assert(!check.active && !check.local_test && !check.stop_at);
+    assert(quality_check_start(&check, 1, 1, 0, 100, 0, 0, true));
+    assert(!quality_check_command(&check, 2, QUALITY_BREATH, color, 101));
+    quality_check_tick(&check, 100 + QUALITY_LEASE_US);
+    assert(!check.active);
+}
+
 int main(void)
 {
+    test_local_deadline_and_brightness();
     test_calibrated_echo_and_locate();
     test_fixed_targets_and_brightness();
     test_full_keyboard_and_pedals();
