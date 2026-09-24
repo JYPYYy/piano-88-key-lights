@@ -92,6 +92,21 @@ int main(void)
     assert(s_pending_valid && s_pending.action == QUALITY_LINK_BRIGHTNESS && !s_pending.brightness);
     quality_link_apply("{\"protocol\":1,\"boot_id\":\"boot1\",\"session_id\":\"s1\",\"lease_ms\":3000,\"command\":{\"id\":5,\"action\":\"mode\",\"mode\":\"breath\",\"color\":[12,12,12],\"session_id\":\"s1\",\"deadline_ms\":0}}", now);
     assert(!s_pending_valid);
+    // 200 但报文不是 JSON（网关错误页、空报文）也是"报文无效"：立即撤销租约、丢掉待执行命令，
+    // 不能靠 10 秒宽限继续亮着。
+    quality_link_apply(start, now);
+    assert(s_pending_valid && s_lease.until_us);
+    quality_link_apply("<html>502 Bad Gateway</html>", now);
+    assert(!s_pending_valid && !s_lease.until_us && !quality_network_remaining_ms(&s_lease, now));
+    quality_link_apply(start, now);
+    assert(s_pending_valid && s_lease.until_us);
+    quality_link_apply("", now);
+    assert(!s_pending_valid && !s_lease.until_us);
+    // 服务器给的 lease_ms 超过 3000 视为无效（服务端 DEVICE_LEASE_MAX_MS 据此封顶）。
+    quality_link_apply(start, now);
+    assert(s_pending_valid && s_lease.until_us);
+    quality_link_apply("{\"protocol\":1,\"boot_id\":\"boot1\",\"session_id\":\"s1\",\"lease_ms\":10000}", now);
+    assert(!s_pending_valid && !s_lease.until_us);
     puts("real quality parser: local start, independent brightness, command deadlines and legacy validation passed");
     return 0;
 }

@@ -63,11 +63,13 @@ test('a key already held when the prompt appears is not mistaken for an answer',
   const ui = setup();
   ui.startBtn.click();
   const asked = ui.lit[0];
+  // 基线键必须和被问的键不同：被问的键是随机抽的，碰巧抽到 50 时旧写法会偶发失败。
+  const held = asked === 50 ? 51 : 50;
   // 第一份快照只作基线：这时按着的键不算这一轮的回答。
-  ui.panel.onSnapshot(snapshot([50], {50: 1}));
+  ui.panel.onSnapshot(snapshot([held], {[held]: 1}));
   assert.equal(ui.lit.length, 1, '基线不应推进到下一轮');
   // 之后新按下的键才算回答。
-  ui.panel.onSnapshot(snapshot([50, asked], {50: 1, [asked]: 1}));
+  ui.panel.onSnapshot(snapshot([held, asked], {[held]: 1, [asked]: 1}));
   assert.equal(ui.lit.length, 2, '回答之后应点亮下一个键');
   assert.match(ui.stats.textContent, /按对 1/);
 });

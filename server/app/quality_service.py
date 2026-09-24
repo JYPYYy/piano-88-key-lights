@@ -33,6 +33,11 @@ LOCAL_RUN_S = 60.0       # firmware local deadline, measured from actual start
 LINK_GRACE_S = 10.0
 DELIVERY_WINDOW_S = LINK_GRACE_S
 DEVICE_DEADLINE_MAX_MS = 3000  # firmware rejects a larger per-command deadline_ms
+# Firmware (quality_link_apply) treats a sync reply with lease_ms > 3000 as invalid and
+# revokes its lease at once, i.e. goes dark and interrupts the session. CONTROL_LEASE_S is
+# the browser-facing lease; the device gets at most this and relies on its own
+# QUALITY_NETWORK_GRACE_US after the last successful sync to ride out a timeout burst.
+DEVICE_LEASE_MAX_MS = 3000
 REQUEST_MEMORY = 32       # replayed request ids kept per device, bounded
 SIGHTING_MEMORY = 16      # unbound devices remembered so an operator can bind them
 REPORT_LIMIT = 50
@@ -467,6 +472,7 @@ class QualityService:
             lease_ms = max(0, int((state['control_expires'] - now) * 1000)) if state['session_id'] else 0
             if state['session_id'] and state['local_execution']:
                 lease_ms = int(CONTROL_LEASE_S * 1000)
+            lease_ms = min(DEVICE_LEASE_MAX_MS, lease_ms)
             if snapshot['active'] or (snapshot.get('interrupted') and state['session_id']):
                 logging.getLogger('piano.quality').warning(
                     'quality timing device=%s seq=%s active=%s interrupted=%s device_lease=%s server_lease=%s ack=%s',
