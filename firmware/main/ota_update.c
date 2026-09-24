@@ -19,6 +19,7 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -34,6 +35,20 @@ static const char *TAG = "ota";
 #define OTA_FETCH_TRIES     6
 // 消耗防重放序列之前允许整包重来的次数；序列一旦消耗就必须重新授权，不再自试。
 #define OTA_DOWNLOAD_TRIES  2
+// 试运行确认期限（从上电算）：本地自检通过后，还必须在期限内和服务器成功心跳一次才 mark valid。
+// 设备装在用户家里，唯一的升级通道就是网络；连不上服务器的新版本一旦 mark valid，
+// 就只能等人拿串口救。这次试运行是刚通过网络下发的，旧版本当时连得上，到期仍连不上就回滚，
+// 最坏结果是退回能联网的旧版本（同一序列已消耗，重推需要更高序列）。
+// 15 分钟覆盖 Wi-Fi 重连、对时、换令牌和联网退避（单次最长约 6 分钟）的几轮重试。
+#define OTA_TRIAL_ONLINE_DEADLINE_MS (15LL * 60 * 1000)
+#define OTA_TRIAL_POLL_MS            1000
+
+typedef enum
+{
+    OTA_TRIAL_WAIT = 0,
+    OTA_TRIAL_CONFIRM,
+    OTA_TRIAL_ROLLBACK,
+} ota_trial_step_t;
 
 static volatile bool s_busy;
 static volatile bool s_request_pending;
@@ -382,11 +397,28 @@ static void ota_run_once(void)
     ESP_LOGE(TAG, "!!! 更新未安装，继续运行 %s", piano_fw_version());
 }
 
-// 新版本试运行启动时的处理：有界自检通过才 mark valid，否则等复位回滚。
+// 试运行每一轮的判定：本次上电有过成功心跳就确认；超过期限还没有就回滚；否则继续等。
+static ota_trial_step_t ota_trial_step(uint32_t heartbeat_ok, int64_t uptime_ms)
+{
+    if (heartbeat_ok > 0)
+    {
+        return OTA_TRIAL_CONFIRM;
+    }
+    if (uptime_ms >= OTA_TRIAL_ONLINE_DEADLINE_MS)
+    {
+        return OTA_TRIAL_ROLLBACK;
+    }
+    return OTA_TRIAL_WAIT;
+}
+
+// 新版本试运行启动时的处理：本地自检通过、并且和服务器成功心跳一次，才 mark valid；
+// 否则回滚。等待期间任何复位（看门狗、崩溃、断电）都由 bootloader 回滚到上一版。
 static void ota_handle_pending_verify(void)
 {
     const esp_partition_t *running;
     esp_ota_img_states_t   state;
+    ota_trial_step_t       step;
+    esp_err_t              err;
 
     running = esp_ota_get_running_partition();
     if (running == NULL || esp_ota_get_state_partition(running, &state) != ESP_OK)
@@ -398,18 +430,43 @@ static void ota_handle_pending_verify(void)
         return;
     }
     s_pending_verify = true;
-    ESP_LOGW(TAG, "[state] 新版本试运行中，开始本地自检（不依赖公网在线，也不依赖钢琴插入）");
+    ESP_LOGW(TAG, "[state] 新版本试运行中，开始本地自检（不依赖钢琴插入）");
 
-    if (self_test_run() == ESP_OK)
-    {
-        esp_ota_mark_app_valid_cancel_rollback();
-        s_pending_verify = false;
-        ESP_LOGW(TAG, "[state] 自检通过，已 mark valid，本版本正式生效");
-    }
-    else
+    if (self_test_run() != ESP_OK)
     {
         ESP_LOGE(TAG, "!!! 自检失败，不 mark valid；立即回滚到上一个已批准版本");
         esp_ota_mark_app_invalid_rollback_and_reboot();
+        // 只有另一槽不可用时才会返回；保持待确认，下次复位仍由 bootloader 处理。
+        ESP_LOGE(TAG, "!!! 回滚未执行（另一槽不可用？），保持试运行待确认");
+        return;
+    }
+    ESP_LOGW(TAG, "[state] 本地自检通过；等待与服务器成功心跳一次再 mark valid（期限 %lld 秒）",
+             (long long)(OTA_TRIAL_ONLINE_DEADLINE_MS / 1000));
+
+    for (;;)
+    {
+        step = ota_trial_step(cloud_client_heartbeat_ok(), esp_timer_get_time() / 1000);
+        if (step == OTA_TRIAL_CONFIRM)
+        {
+            err = esp_ota_mark_app_valid_cancel_rollback();
+            if (err != ESP_OK)
+            {
+                ESP_LOGE(TAG, "!!! mark valid 失败 err=0x%x，保持试运行待确认", (unsigned)err);
+                return;
+            }
+            s_pending_verify = false;
+            ESP_LOGW(TAG, "[state] 自检通过且服务器心跳成功，已 mark valid，本版本正式生效");
+            return;
+        }
+        if (step == OTA_TRIAL_ROLLBACK)
+        {
+            ESP_LOGE(TAG, "!!! 试运行 %lld 秒内没有一次成功心跳，不 mark valid；回滚到上一版本",
+                     (long long)(OTA_TRIAL_ONLINE_DEADLINE_MS / 1000));
+            esp_ota_mark_app_invalid_rollback_and_reboot();
+            ESP_LOGE(TAG, "!!! 回滚未执行（另一槽不可用？），保持试运行待确认");
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(OTA_TRIAL_POLL_MS));
     }
 }
 

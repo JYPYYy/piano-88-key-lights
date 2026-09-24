@@ -1,4 +1,4 @@
-"""Compile real ota_update.c download path with host stubs; no IDF, no network, no signing."""
+"""Compile real ota_update.c download and trial-verify paths with host stubs; no IDF, no network, no signing."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -46,6 +46,10 @@ static inline bool esp_flash_encryption_enabled(void) { return false; }
 """,
     'esp_system.h': """#pragma once
 void esp_restart(void);
+""",
+    'esp_timer.h': """#pragma once
+#include <stdint.h>
+int64_t esp_timer_get_time(void);
 """,
     'cJSON.h': "#pragma once\n",
     'esp_http_client.h': """#pragma once
@@ -105,7 +109,24 @@ BaseType_t xTaskCreate(void (*fn)(void *), const char *name, int stack, void *ar
 """,
 }
 
-# Stubs the regression does not steer; the steered ones live in the test file itself.
+# Globals the trial-verify regression steers; defined in SUPPORT below.
+STEER = """#pragma once
+#include <stdint.h>
+#include "esp_err.h"
+#include "esp_ota_ops.h"
+extern esp_ota_img_states_t g_running_state;
+extern esp_err_t g_self_test_result;
+extern esp_err_t g_mark_valid_result;
+extern uint32_t g_heartbeat_ok;
+extern int64_t g_now_us;
+extern int64_t g_heartbeat_at_us;
+extern int g_mark_valid_calls;
+extern int g_mark_invalid_calls;
+extern int64_t g_mark_valid_at_us;
+extern int64_t g_mark_invalid_at_us;
+"""
+
+# Stubs the download regression does not steer; the steered ones live in the test file itself.
 SUPPORT = """#include <stdio.h>
 #include <string.h>
 #include "esp_http_client.h"
@@ -117,15 +138,29 @@ SUPPORT = """#include <stdio.h>
 #include "cloud_client.h"
 #include "self_test.h"
 #include "status_led.h"
+#include "esp_timer.h"
+#include "ota_host_steer.h"
 
 static esp_partition_t s_slot = { "ota_0", 0x190000 };
 
+// Trial-verify steering (ota_trial_host.c); defaults keep the download test unaffected.
+esp_ota_img_states_t g_running_state = ESP_OTA_IMG_VALID;
+esp_err_t g_self_test_result = ESP_OK;
+esp_err_t g_mark_valid_result = ESP_OK;
+uint32_t g_heartbeat_ok;
+int64_t g_now_us;
+int64_t g_heartbeat_at_us = -1;   // fake clock time when the first heartbeat succeeds; -1 = never
+int g_mark_valid_calls;
+int g_mark_invalid_calls;
+int64_t g_mark_valid_at_us = -1;
+int64_t g_mark_invalid_at_us = -1;
+
 const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *s) { (void)s; return &s_slot; }
 const esp_partition_t *esp_ota_get_running_partition(void) { return &s_slot; }
-esp_err_t esp_ota_get_state_partition(const esp_partition_t *p, esp_ota_img_states_t *s) { (void)p; *s = ESP_OTA_IMG_VALID; return ESP_OK; }
+esp_err_t esp_ota_get_state_partition(const esp_partition_t *p, esp_ota_img_states_t *s) { (void)p; *s = g_running_state; return ESP_OK; }
 esp_err_t esp_ota_begin(const esp_partition_t *p, size_t size, esp_ota_handle_t *out) { (void)p; (void)size; *out = 1; return ESP_OK; }
-esp_err_t esp_ota_mark_app_valid_cancel_rollback(void) { return ESP_OK; }
-esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void) { return ESP_OK; }
+esp_err_t esp_ota_mark_app_valid_cancel_rollback(void) { g_mark_valid_calls++; g_mark_valid_at_us = g_now_us; return g_mark_valid_result; }
+esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void) { g_mark_invalid_calls++; g_mark_invalid_at_us = g_now_us; return ESP_FAIL; }
 esp_err_t esp_partition_read(const esp_partition_t *p, size_t off, void *dst, size_t n) { (void)p; (void)off; memset(dst, 0, n); return ESP_OK; }
 
 esp_err_t esp_http_client_open(esp_http_client_handle_t c, int w) { (void)c; (void)w; return ESP_OK; }
@@ -138,10 +173,16 @@ bool manifest_verify(const char *j, size_t n, ota_manifest_t *o, const char **r)
 esp_err_t manifest_read_floor(uint32_t *s, uint32_t *e) { *s = 0; *e = 1; return ESP_OK; }
 bool cloud_client_get_endpoint(char *url, size_t n, const char **token) { (void)url; (void)n; (void)token; return false; }
 const char *piano_fw_version(void) { return "0.1.17"; }
-esp_err_t self_test_run(void) { return ESP_OK; }
+esp_err_t self_test_run(void) { return g_self_test_result; }
+uint32_t cloud_client_heartbeat_ok(void) { return g_heartbeat_ok; }
+int64_t esp_timer_get_time(void) { return g_now_us; }
 void status_led_set(status_led_state_t state) { (void)state; }
 void esp_restart(void) { }
-void vTaskDelay(int t) { (void)t; }
+void vTaskDelay(int t)
+{
+    g_now_us += (int64_t)t * 1000;
+    if (g_heartbeat_at_us >= 0 && g_now_us >= g_heartbeat_at_us && g_heartbeat_ok == 0) g_heartbeat_ok = 1;
+}
 BaseType_t xTaskCreate(void (*fn)(void *), const char *n, int s, void *a, int p, void *h)
 { (void)fn; (void)n; (void)s; (void)a; (void)p; (void)h; return pdPASS; }
 """
@@ -155,6 +196,7 @@ def run(root):
         for name, text in HEADERS.items():
             (work / name).write_text(text, encoding='utf-8')
         (work / 'support.c').write_text(SUPPORT, encoding='utf-8')
+        (work / 'ota_host_steer.h').write_text(STEER, encoding='utf-8')
         exe = work / 'ota-download-test'
         cmd = ['gcc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-g',
                '-fsanitize=address,undefined',
@@ -165,6 +207,12 @@ def run(root):
                '-o', str(exe)]
         subprocess.run(cmd, check=True, timeout=180)
         subprocess.run([str(exe)], check=True, timeout=60)
+        # Trial verify: a new image must reach the server once before mark valid.
+        trial = work / 'ota-trial-test'
+        cmd = cmd[:-4] + [str(root / 'firmware/tests/ota_trial_host.c'), str(work / 'support.c'),
+                          '-o', str(trial)]
+        subprocess.run(cmd, check=True, timeout=180)
+        subprocess.run([str(trial)], check=True, timeout=60)
 
 
 if __name__ == '__main__':

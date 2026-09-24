@@ -1,4 +1,4 @@
-// 双槽 OTA。下载前先校验 manifest，下载后由 ESP-IDF 验签，启动后自检才 mark valid。
+// 双槽 OTA。下载前先校验 manifest，下载后由 ESP-IDF 验签，启动后自检通过且服务器心跳成功一次才 mark valid。
 // TLS 与 SHA256 只保证传输完整，不能代替签名；签名由 CONFIG_SECURE_SIGNED_ON_UPDATE 强制。
 #pragma once
 
@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-// 启动 OTA 任务。同时处理"这次是新版本试运行启动"的自检与 mark valid。
+// 启动 OTA 任务。同时处理"这次是新版本试运行启动"的自检、等首次成功心跳与 mark valid。
 esp_err_t ota_update_start(void);
 
 // 请求更新到指定版本。只登记请求，实际下载由 OTA 任务在空闲时执行。
