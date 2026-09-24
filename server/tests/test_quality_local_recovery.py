@@ -3,7 +3,8 @@ import pytest
 
 from test_quality_api import Clock, DEVICE, snapshot
 from app.quality_api import Command, Snapshot
-from app.quality_service import DELIVERY_WINDOW_S, LOCAL_RUN_S, QualityError, QualityService
+from app.quality_service import (DELIVERY_WINDOW_S, LOCAL_END_MARGIN_S, LOCAL_RUN_S, QualityError,
+                                 QualityService)
 
 
 @pytest.fixture
@@ -259,3 +260,53 @@ def test_stop_queued_after_backend_restart_survives_first_sync(local_device):
     state = restarted.status('alice', DEVICE)
     assert state['command']['status'] == 'executed'
     assert state['snapshot']['active'] is False
+
+
+def test_lost_start_ack_and_vanished_device_release_after_the_local_cap(local_device):
+    # 0924: the local start was delivered, its ACK was lost and the device never
+    # synced again. Before, nothing but a fresh device report could release the
+    # controller, so every new start returned controller_busy until a reboot.
+    service, clock, command, sync = local_device
+    start = command('start', local_test=True)
+    assert sync()['command']['id'] == start['id']
+    cap = DELIVERY_WINDOW_S + LOCAL_RUN_S + LOCAL_END_MARGIN_S  # from queued_at
+    clock.advance(cap - 0.5)
+    state = service.status('alice', DEVICE, 'original-login')
+    assert state['session_id'] == start['session_id'], 'released while the run could still be lit'
+    assert state['execution_unknown']
+    clock.advance(1)
+    state = service.status('alice', DEVICE, 'original-login')
+    assert state['session_id'] is None and state['interrupted']
+    assert not state['execution_unknown']
+    assert state['command']['id'] == start['id'] and state['command']['status'] == 'expired'
+    # The device comes back busy with nothing: the old start is never delivered late,
+    # and a new start is accepted and delivered on its own.
+    assert sync(active=False, mode='echo', local_remaining_ms=0)['command'] is None
+    again = command('start', local_test=True)
+    assert again['status'] == 'queued' and again['id'] > start['id']
+    reply = sync()
+    assert reply['command']['id'] == again['id'] and reply['session_id'] == again['session_id']
+
+
+def test_confirmed_local_run_whose_device_vanished_releases_after_the_cap(local_device):
+    service, clock, command, sync = local_device
+    start = begin_confirmed_local(command, sync)
+    clock.advance(DELIVERY_WINDOW_S + LOCAL_RUN_S + LOCAL_END_MARGIN_S - 0.5)
+    assert service.status('alice', DEVICE)['session_id'] == start['session_id']
+    clock.advance(1)
+    state = service.status('alice', DEVICE)
+    assert state['session_id'] is None and state['interrupted']
+    sync(active=False, mode='off', local_remaining_ms=0)
+    assert command('start', local_test=True)['status'] == 'queued'
+
+
+def test_online_device_still_reporting_active_past_the_cap_keeps_the_session(local_device):
+    # Timer-only release is for a silent device. One that is online and says it is
+    # still running is taken at its word; the owner can still stop it.
+    service, clock, command, sync = local_device
+    start = begin_confirmed_local(command, sync)
+    clock.advance(DELIVERY_WINDOW_S + LOCAL_RUN_S + LOCAL_END_MARGIN_S + 1)
+    sync(active=True, local_remaining_ms=0)
+    assert service.status('alice', DEVICE)['session_id'] == start['session_id']
+    with pytest.raises(QualityError, match='^controller_busy$'):
+        command('start', controller='new-login', local_test=True)

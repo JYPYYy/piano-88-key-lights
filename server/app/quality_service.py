@@ -24,7 +24,16 @@ OFFLINE_AFTER_S = 3.0     # the device syncs about twice a second while a check 
 # firmware QUALITY_NETWORK_GRACE_US (firmware/experimental/quality_network_lease.h).
 # All three must stay equal; bumping one without the others reintroduces the gap.
 CONTROL_LEASE_S = 10.0
-LOCAL_RUN_S = 60.0       # firmware local deadline, measured from actual start
+# Firmware local test hard stop (QUALITY_LOCAL_TEST_US in firmware/experimental/
+# quality_check.h): stop_at = actual start + this, never extended. The device only
+# executes a start before its deadline_ms, counted from when it sent that sync
+# (never later than the server saw it), so a delivered local start has certainly
+# finished by queued_at + DELIVERY_WINDOW_S + LOCAL_RUN_S. The server treats the
+# session as over LOCAL_END_MARGIN_S after that even if the device never reports
+# again, so a lost ACK plus a vanished device cannot hold the controller forever.
+# test_quality_device_contract.py reads the firmware value to keep the two equal.
+LOCAL_RUN_S = 60.0
+LOCAL_END_MARGIN_S = 5.0  # clock drift, tick granularity; small on purpose
 # Device sync timeouts (status=-4, ~2.2 s each) come in bursts. The firmware keeps its
 # lease for LINK_GRACE_S after the last successful sync (QUALITY_NETWORK_GRACE_US), so a
 # queued command must survive the same burst: it is retransmitted until ACK for the whole
@@ -180,14 +189,45 @@ class QualityService:
         state['requests'].clear()
 
     def expire(self, state, now):
+        self.expire_local(state, now)
         # A delivered local start may already be running even if its ACK was lost.
-        # Keep that uncertainty; only a device receipt confirms execution or stop.
+        # Keep that uncertainty; only a device receipt confirms execution or stop
+        # (or the firmware's own hard stop having certainly passed, see expire_local).
         start_in_flight = state['local_test'] and state['local_possible_until'] is not None
         if state['session_id'] and not state['local_execution'] and not start_in_flight and state['control_expires'] <= now:
             self.end_session(state, interrupted=True)
 
+    def expire_local(self, state, now):
+        # Past the firmware's hard stop plus margin the local run is over whether or
+        # not the device ever reported it; release the controller so a new start works.
+        # An online device still reporting active contradicts that, so keep waiting for
+        # its receipt (the browser can always stop it) rather than start a second run.
+        until = state['local_possible_until']
+        if until is None or now < until + LOCAL_END_MARGIN_S:
+            return
+        if self.online(state, now) and (state['snapshot'] or {}).get('active'):
+            return
+        if state['session_id']:
+            self.end_session(state, interrupted=True)  # no finish receipt ever arrived
+        else:
+            state['local_possible_until'] = None
+        command = state['command']
+        if command is not None and command['status'] == 'queued' and command['action'] != 'stop':
+            command['status'] = 'expired'
+
     def online(self, state, now):
+        # What the page shows as online/offline; stays at OFFLINE_AFTER_S.
         return state['last_seen'] is not None and now - state['last_seen'] < OFFLINE_AFTER_S
+
+    def reachable(self, state, now, in_session):
+        # Whether a new command may be queued. During a session the device keeps its
+        # lease for LINK_GRACE_S after its last successful sync and a queued command
+        # stays deliverable for DELIVERY_WINDOW_S, so a sync-timeout burst longer than
+        # OFFLINE_AFTER_S must not reject the page's commands. Anything not delivered in
+        # the window expires; the device itself goes dark past the grace, never late.
+        # Opening a new session (start) still needs a device seen within OFFLINE_AFTER_S.
+        window = LINK_GRACE_S if in_session and state['session_id'] else OFFLINE_AFTER_S
+        return state['last_seen'] is not None and now - state['last_seen'] < window
 
     def view(self, state, now, controller=None):
         command = state['command']
@@ -288,8 +328,8 @@ class QualityService:
                 requests.popitem(last=False)
             return result
 
-    def require_ready(self, state, now, body):
-        if not self.online(state, now):
+    def require_ready(self, state, now, body, in_session=True):
+        if not self.reachable(state, now, in_session):
             raise QualityError('device_offline')
         snapshot = state['snapshot'] or {}
         if snapshot.get('protocol') != PROTOCOL:
@@ -308,7 +348,7 @@ class QualityService:
             raise QualityError('lease_expired')
 
     def start(self, state, controller, now, body):
-        self.require_ready(state, now, body)
+        self.require_ready(state, now, body, in_session=False)
         if state['session_id'] or state['local_possible_until'] is not None:
             raise QualityError('controller_busy')
         local_test = body.get('local_test', False)

@@ -1,13 +1,22 @@
 """In-memory fixture only; execute with approved signing Python (no pytest needed)."""
 import sys,json,hashlib
+import importlib.util
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'scripts'))
 from user_offline_sign import sign_frozen_image
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
 
+# sign_frozen_image calls the real espsecure API. Where esptool is not installed
+# (e.g. a plain server/CI Python) there is nothing to check here, so skip and say
+# why; where it is installed the test runs unchanged and stays strict.
+MISSING = [name for name in ('esptool','espsecure') if importlib.util.find_spec(name) is None]
+
 
 def test_app_only():
+    if MISSING:
+        import pytest
+        pytest.skip('需要 esptool（签名用的真实 espsecure 接口），当前 Python 未安装：'+', '.join(MISSING))
     key=rsa.generate_private_key(public_exponent=65537,key_size=3072)
     der=key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
     fingerprint=hashlib.sha256(der).hexdigest()

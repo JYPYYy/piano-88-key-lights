@@ -13,7 +13,10 @@ renewal reaching the server, mirroring the firmware/LINK_GRACE_S shape.
 """
 from test_quality_api import Clock, DEVICE, snapshot
 from app.quality_api import Command, Snapshot
-from app.quality_service import CONTROL_LEASE_S, DELIVERY_WINDOW_S, LINK_GRACE_S, QualityService
+import pytest
+
+from app.quality_service import (CONTROL_LEASE_S, DELIVERY_WINDOW_S, LINK_GRACE_S, OFFLINE_AFTER_S,
+                                 QualityError, QualityService)
 
 BURST_S = 3 * 2.7  # three consecutive 2.2 s timeouts with the 0.5 s sync period
 
@@ -116,3 +119,56 @@ def test_grace_does_not_outlive_the_browser(tmp_path):
     clock.advance(CONTROL_LEASE_S + 1)
     reply = sync()
     assert reply['command'] is None and reply['lease_ms'] == 0 and reply['session_id'] == ''
+
+
+def test_new_command_clicked_during_a_burst_is_queued_not_rejected_offline(tmp_path):
+    # 0924: require_ready judged the device offline after OFFLINE_AFTER_S (3 s), so a
+    # command the page sent in the middle of a sync-timeout burst was refused with
+    # device_offline although the session and the device lease were both still alive.
+    service, clock, command, sync, hold = setup(tmp_path)
+    start = command('start')
+    sync()
+    sync(active=True, session_id=start['session_id'], ack_id=start['id'], ack_status='executed')
+    hold(BURST_S / 2 + 1)  # device silent longer than OFFLINE_AFTER_S
+    assert BURST_S / 2 + 1 > OFFLINE_AFTER_S
+    state = service.status('alice', DEVICE, 'browser')
+    assert not state['online'], 'the page still shows the device as offline after 3 s'
+    locate = command('mode', mode='locate', color=[12, 12, 12], targets=[60])
+    assert locate['status'] == 'queued'
+    hold(BURST_S / 2 - 1)
+    reply = sync(active=True)
+    assert reply['command']['id'] == locate['id'] and reply['command']['targets'] == [60]
+    assert 0 < reply['command']['deadline_ms'] <= 3000
+    sync(active=True, ack_id=locate['id'], ack_status='executed')
+    assert service.status('alice', DEVICE, 'browser')['command']['status'] == 'executed'
+
+
+def test_command_clicked_during_a_burst_still_expires_and_is_never_late(tmp_path):
+    service, clock, command, sync, hold = setup(tmp_path)
+    start = command('start')
+    sync()
+    sync(active=True, session_id=start['session_id'], ack_id=start['id'], ack_status='executed')
+    hold(LINK_GRACE_S - 1)
+    locate = command('mode', mode='locate', color=[12, 12, 12], targets=[60])
+    assert locate['status'] == 'queued'
+    hold(DELIVERY_WINDOW_S)  # the link never came back inside the window
+    reply = sync(active=False, interrupted=True)
+    assert reply['command'] is None
+    assert service.state(DEVICE)['command']['status'] == 'expired'
+
+
+def test_past_the_grace_new_commands_are_refused_offline(tmp_path):
+    service, clock, command, sync, hold = setup(tmp_path)
+    start = command('start')
+    sync()
+    sync(active=True, session_id=start['session_id'], ack_id=start['id'], ack_status='executed')
+    hold(LINK_GRACE_S + 0.5)
+    with pytest.raises(QualityError, match='^device_offline$'):
+        command('mode', mode='locate', color=[12, 12, 12], targets=[60])
+
+
+def test_without_a_session_start_still_needs_a_device_seen_within_3s(tmp_path):
+    service, clock, command, sync, hold = setup(tmp_path)
+    clock.advance(OFFLINE_AFTER_S + 0.5)
+    with pytest.raises(QualityError, match='^device_offline$'):
+        command('start')

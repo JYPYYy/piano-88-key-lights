@@ -13,12 +13,14 @@ from pathlib import Path
 from test_quality_api import Clock, snapshot, DEVICE
 from app.quality_api import Command
 from app.quality_service import (CONTROL_LEASE_S, DELIVERY_WINDOW_S, DEVICE_DEADLINE_MAX_MS,
-                                 LINK_GRACE_S, QualityService)
+                                 LINK_GRACE_S, LOCAL_END_MARGIN_S, LOCAL_RUN_S, QualityService)
 
 ROOT = Path(__file__).resolve().parents[2]
 LINK_C = (ROOT / 'firmware/main/quality_link.c').read_text(encoding='utf-8')
 LEASE_H = (ROOT / 'firmware/experimental/quality_network_lease.h').read_text(encoding='utf-8')
 PAGE = (ROOT / 'server/quality.mjs').read_text(encoding='utf-8')
+CHECK_H = (ROOT / 'firmware/experimental/quality_check.h').read_text(encoding='utf-8')
+CHECK_C = (ROOT / 'firmware/experimental/quality_check.c').read_text(encoding='utf-8')
 
 
 def firmware_limit(field):
@@ -98,3 +100,21 @@ def test_local_session_sync_lease_stays_within_firmware_limit(tmp_path):
         clock.advance(0.5)
         assert sync(active=True, local_test=True)['lease_ms'] > 0
     assert_device_accepts(replies)
+
+
+def test_server_local_session_cap_covers_the_firmware_local_run():
+    # 0924: the server releases a local session with no receipt at
+    # queued_at + DELIVERY_WINDOW_S + LOCAL_RUN_S + LOCAL_END_MARGIN_S. That is only safe
+    # if the firmware really stops by then, so read its limit and shape from the source.
+    run_us = re.search(r'#define QUALITY_LOCAL_TEST_US (\d+)ULL', CHECK_H)
+    assert run_us, 'QUALITY_LOCAL_TEST_US not found; update this test with the firmware'
+    assert int(run_us.group(1)) == int(LOCAL_RUN_S * 1_000_000)
+    # stop_at is set once, at start, from the start time; nothing extends it.
+    assert re.findall(r'check->stop_at = [^;]*;', CHECK_C) == [
+        'check->stop_at = local_test ? now + QUALITY_LOCAL_TEST_US : 0;']
+    # A command's deadline counts from when the device sent the sync (request_at),
+    # which is never later than the server's clock at that sync: the device cannot
+    # start after queued_at + DELIVERY_WINDOW_S.
+    assert re.search(r'deadline = request_at \+ \(uint64_t\)item->valuedouble \* 1000ULL;', LINK_C)
+    assert re.search(r'esp_timer_get_time\(\) >= parsed\.deadline_us\) valid = false;', LINK_C)
+    assert 0 < LOCAL_END_MARGIN_S <= 10
