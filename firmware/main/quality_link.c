@@ -281,6 +281,11 @@ static void quality_link_apply(const char *response, uint64_t request_at)
     root = cJSON_Parse(response);
     if (root == NULL)
     {
+        // 200 但报文不是 JSON（网关错误页、空报文）同样是"报文无效"：立即撤销，不给宽限。
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        quality_network_revoke(&s_lease);
+        s_pending_valid = false;
+        xSemaphoreGive(s_lock);
         return;
     }
     item = cJSON_GetObjectItem(root, "protocol");
