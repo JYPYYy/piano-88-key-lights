@@ -24,9 +24,21 @@
 ├── scripts/         # 主机侧回归测试、发布输入树组装与离线签名脚本
 ├── tools/           # 管理与运维辅助工具（均通过环境变量配置）
 ├── prototypes/      # 视觉与交互原型
+├── docs/hardware/   # 整机接线图、洞洞板/驱动板测点图与 BOM 清单
 ├── .env.example     # 服务端环境变量模板
 └── LICENSE          # MIT 开源协议
 ```
+
+## 硬件接线与 BOM
+
+硬件图纸与物料清单位于 [`docs/hardware/`](docs/hardware/)：
+
+- **整机引脚对引脚接线图**：[`整机-引脚对引脚接线图-v1.png`](docs/hardware/整机-引脚对引脚接线图-v1.png)
+- **洞洞板接线与背面测点**：[`洞洞板实验-同色接线图-v2.png`](docs/hardware/洞洞板实验-同色接线图-v2.png)、[`洞洞板背面-同色分步接线-v3.png`](docs/hardware/洞洞板背面-同色分步接线-v3.png)
+- **驱动板万用表测点参考**：[`驱动板-完整接口表笔测试图-v3.png`](docs/hardware/驱动板-完整接口表笔测试图-v3.png)
+- **物料清单（BOM）**：[`洞洞板实验-BOM.csv`](docs/hardware/洞洞板实验-BOM.csv)、[`淘宝配单-BOM.csv`](docs/hardware/淘宝配单-BOM.csv)
+
+![整机引脚对引脚接线图](docs/hardware/整机-引脚对引脚接线图-v1.png)
 
 ## 快速开始
 
