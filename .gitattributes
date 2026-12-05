@@ -1,0 +1,18 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+firmware/sdkconfig.defaults text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.bin binary
+*.elf binary
+*.tar.gz binary
+*.tgz binary
+*.zip binary
+*.xlsx binary
+*.sqlite* binary
+*.db binary
+*.mid binary
+*.midi binary

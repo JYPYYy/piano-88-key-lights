@@ -1,0 +1,6 @@
+# 最小服务依赖。锁定版本，构建与部署都按本文件复现（推荐使用 Python 3.11+ 独立 venv）。
+fastapi==0.115.6
+uvicorn==0.32.1
+pydantic==2.10.4
+python-multipart==0.0.20
+cryptography==46.0.5

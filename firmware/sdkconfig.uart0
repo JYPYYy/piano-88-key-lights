@@ -1,0 +1,6 @@
+# 可选片段：当 USB 口以后要改接钢琴做 USB Host 时，用它把控制台切到 UART0。
+# 用法：SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.release;sdkconfig.uart0"
+# 接线：S3 GPIO43=TX0 -> 接收端 RX，GPIO44=RX0 <- 发送端 TX，必须共地，必须 3.3V TTL。
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=n
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

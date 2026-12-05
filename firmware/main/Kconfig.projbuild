@@ -1,0 +1,150 @@
+menu "钢琴提示灯 — 阶段1 最小固件"
+
+config PIANO_SECURITY_EPOCH
+    int "安全纪元 (security epoch)"
+    range 1 2147483647
+    default 1
+    help
+        防降级用。服务器 manifest 的 security_epoch 低于本值时拒绝更新。
+        注意：这只挡正常更新，不挡启动失败回滚到已批准的上一版本。
+
+config PIANO_HEARTBEAT_INTERVAL_S
+    int "心跳间隔（秒）"
+    default 60
+    range 15 3600
+
+config PIANO_LOG_RING_LINES
+    int "日志环形缓冲行数"
+    default 64
+    range 16 256
+    help
+        有界缓冲。满了丢最旧的并累加丢弃计数，绝不写 Flash、绝不无限增长。
+
+config PIANO_LOG_LINE_MAX
+    int "单条日志最大字节"
+    default 160
+    range 64 512
+
+config PIANO_LOG_UPLOAD_BATCH
+    int "单次上传最多日志条数"
+    default 20
+    range 1 64
+
+config PIANO_SELFTEST_TIMEOUT_S
+    int "新版本自检超时（秒）"
+    default 60
+    range 10 600
+    help
+        超时未通过则不 mark valid，下次复位由 bootloader 回滚到旧槽。
+        自检不依赖公网在线，也不依赖钢琴已插上。
+
+config PIANO_WIFI_MAX_BACKOFF_S
+    int "Wi-Fi 重连最大退避（秒）"
+    default 300
+    range 10 3600
+
+config PIANO_STATUS_LED_ENABLE
+    bool "启用板载状态灯 (WS2812)"
+    default y
+    help
+        只驱动 S3-Zero 板载那一颗。外部灯带 GPIO 保持安全默认，本阶段不驱动。
+
+config PIANO_STATUS_LED_GPIO
+    int "板载状态灯 GPIO"
+    depends on PIANO_STATUS_LED_ENABLE
+    default 21
+
+config PIANO_STATUS_LED_MAX_LEVEL
+    int "状态灯亮度上限 (0-255)"
+    depends on PIANO_STATUS_LED_ENABLE
+    default 12
+    range 1 64
+    help
+        统一限亮度。板载单颗也照此原则，不放开满亮。
+
+config PIANO_EXT_LED_GPIO
+    int "外部灯带数据脚（本阶段仅保持安全默认，不驱动）"
+    default 4
+
+config PIANO_USB_MIDI_INPUT
+    bool "USB MIDI Host input for bench integration"
+    default n
+    depends on !ESP_CONSOLE_USB_SERIAL_JTAG && !ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG
+    help
+        Uses the internal USB PHY for the piano. Requires verified VBUS wiring.
+        Reports bounded input diagnostics through the existing Wi-Fi log ring.
+        Does not start a practice session or drive external LEDs.
+
+config PIANO_INPUT_LIGHT_ECHO
+    bool "Low-brightness key input light echo (not practice targets)"
+    depends on PIANO_USB_MIDI_INPUT
+    default n
+
+config PIANO_WUYA_BENCH
+    bool "Wuya 6-second waiting practice bench (replaces key echo)"
+    depends on PIANO_INPUT_LIGHT_ECHO
+    default n
+    help
+        Explicit manual released-key confirmation required. A start lease lasts
+        at most two minutes. No automatic start or whole-song playback.
+
+config PIANO_QUALITY_CHECK
+    bool "Hardware quality check driven from the music workbench"
+    depends on PIANO_INPUT_LIGHT_ECHO && !PIANO_WUYA_BENCH
+    default n
+    help
+        Replaces the plain key echo with browser-driven checks: 88 keys, three
+        pedals and bounded light patterns. A check only runs while the browser
+        holds a lease; losing the lease or the link stops it and clears the strip.
+        Adds a short-cycle HTTPS channel alongside the heartbeat, never inside it.
+
+config PIANO_LIGHT_HIGH_FIRST
+    bool "LED DIN begins at high C8 end"
+    depends on PIANO_INPUT_LIGHT_ECHO
+    default y
+
+config PIANO_INPUT_CABLE
+    int "USB MIDI cable index"
+    depends on PIANO_USB_MIDI_INPUT
+    default 0
+    range 0 15
+
+config PIANO_INPUT_CHANNEL
+    int "MIDI channel (zero based)"
+    depends on PIANO_USB_MIDI_INPUT
+    default 0
+    range 0 15
+
+config PIANO_CONSOLE_DEBUG_CMDS
+    bool "启用调试控制台命令"
+    default n
+    help
+        release 关闭。关闭后仍保留 board-info / wifi 配网 / ota-status / 复位原因等最小诊断。
+
+config PIANO_HTTP_TIMEOUT_MS
+    int "HTTPS 请求超时（毫秒）"
+    default 15000
+    range 3000 60000
+
+config PIANO_OTA_MAX_IMAGE_BYTES
+    int "允许下载的最大应用镜像字节"
+    default 1572864
+    help
+        必须小于单个 OTA 槽。默认 1536 KiB，对应 0x190000(1600KiB) 槽留约 4% 余量的硬上限；
+        实际验收门槛是产物 <= 1440 KiB（留 10% 余量），由构建脚本核算，不靠本值放行。
+
+config PIANO_MANIFEST_PUBLIC_KEY_DER_B64
+    string "Controlled manifest RSA-3072 public key (DER base64)"
+    default ""
+    help
+        Public key only. Empty disables OTA authorization; never embed test keys.
+
+config PIANO_RELEASE_SEQUENCE
+    int "Monotonic release sequence of this firmware"
+    range 1 2147483647
+    default 1
+    help
+        Signed target sequence must exceed this and the NVS attempted high-water.
+        Bootloader failure rollback is independent and never blocked by this gate.
+
+endmenu
